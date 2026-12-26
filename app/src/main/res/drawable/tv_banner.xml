@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep Glossy Obsidian Glass Background -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="130"
+                android:centerY="85"
+                android:gradientRadius="200"
+                android:type="radial">
+                <item android:color="#FF251B0B" android:offset="0.0" />
+                <item android:color="#FF0E0B10" android:offset="0.55" />
+                <item android:color="#FF050407" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Diagonal Glass Gloss Sweep Across Banner -->
+    <path android:pathData="M0,0 H210 L110,120 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="150"
+                android:endY="120"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#22FFFFFF" android:offset="0.0" />
+                <item android:color="#08FFD875" android:offset="0.6" />
+                <item android:color="#00000000" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Luxury Gold Frame -->
+    <path
+        android:pathData="M14,10 H306 C310.4,10 314,13.6 314,18 V162 C314,166.4 310.4,170 306,170 H14 C9.6,170 6,166.4 6,162 V18 C6,13.6 9.6,10 14,10 Z"
+        android:strokeWidth="2.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="314"
+                android:endY="170"
+                android:startX="6"
+                android:startY="10"
+                android:type="linear">
+                <item android:color="#FFFFF3BD" android:offset="0.0" />
+                <item android:color="#FFD9AE32" android:offset="0.5" />
+                <item android:color="#FF8C620F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Modern Glassy Black & Gold 'B' Emblem Card on Left -->
+    <path
+        android:pathData="M68,42 H120 C131,42 140,51 140,62 V114 C140,125 131,134 120,134 H68 C57,134 48,125 48,114 V62 C48,51 57,42 68,42 Z"
+        android:strokeWidth="3.2">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="94"
+                android:endY="134"
+                android:startX="94"
+                android:startY="42"
+                android:type="linear">
+                <item android:color="#FF1E1924" android:offset="0.0" />
+                <item android:color="#FF09070B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="140"
+                android:endY="134"
+                android:startX="48"
+                android:startY="42"
+                android:type="linear">
+                <item android:color="#FFFFF5C0" android:offset="0.0" />
+                <item android:color="#FFD9AE32" android:offset="0.5" />
+                <item android:color="#FF8C620F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M51,62 C51,53 58,45 68,45 H125 L82,92 L51,100 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="106"
+                android:endY="94"
+                android:startX="51"
+                android:startY="45"
+                android:type="linear">
+                <item android:color="#3BFFFFFF" android:offset="0.0" />
+                <item android:color="#00FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M71,59 H99 C111,59 117,65 116.5,74.5 C116,79 112.5,82.5 107.5,84 C115,86 119.5,91.5 118.8,100 C118,108.5 110,113 98,113 H71 Z M82,69 V80.5 H96.5 C102.5,80.5 105.5,78 105.5,74.8 C105.5,71.5 102.5,69 96.5,69 Z M82,89 V103 H98 C104.5,103 108,100.5 108,96 C108,91.5 104.5,89 98,89 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="119"
+                android:endY="113"
+                android:startX="71"
+                android:startY="59"
+                android:type="linear">
+                <item android:color="#FFFFF7CC" android:offset="0.0" />
+                <item android:color="#FFFFD760" android:offset="0.45" />
+                <item android:color="#FFD9AC2E" android:offset="0.8" />
+                <item android:color="#FF9A6E10" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sleek Modern Gold Typography Accent Bars on Right -->
+    <path android:pathData="M168,66 H274 V80 H168 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="274"
+                android:endY="80"
+                android:startX="168"
+                android:startY="66"
+                android:type="linear">
+                <item android:color="#FFFFF2B8" android:offset="0.0" />
+                <item android:color="#FFD9AE32" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFD4AF37" android:pathData="M168,91 H248 V100 H168 Z" />
+    <path android:fillColor="#FF9E7B1E" android:pathData="M168,109 H214 V115 H168 Z" />
+</vector>
