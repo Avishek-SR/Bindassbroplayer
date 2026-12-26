@@ -242,6 +242,9 @@ class PlayerController(context: Context) {
     private val _installApkEvents = MutableSharedFlow<File>(extraBufferCapacity = 2)
     val installApkEvents: SharedFlow<File> = _installApkEvents.asSharedFlow()
 
+    private val _openPlayStoreUpdateEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val openPlayStoreUpdateEvents: SharedFlow<String> = _openPlayStoreUpdateEvents.asSharedFlow()
+
     fun sendPipCommand(cmd: PipCommand) {
         _pipCommands.tryEmit(cmd)
     }
@@ -409,6 +412,11 @@ class PlayerController(context: Context) {
 
     fun downloadAndInstallAppUpdate() {
         val info = _state.value.availableAppUpdate ?: return
+        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+            _state.update { it.copy(showAppUpdateDialog = false) }
+            _openPlayStoreUpdateEvents.tryEmit(BuildConfig.APPLICATION_ID)
+            return
+        }
         if (_state.value.isDownloadingAppUpdate) return
         scope.launch {
             _state.update { it.copy(isDownloadingAppUpdate = true, appUpdateDownloadProgress = 0) }

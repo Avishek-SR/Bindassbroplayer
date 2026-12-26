@@ -142,7 +142,11 @@ fun AppUpdateOverlay(
                     backgroundBrush = GoldPalette.GoldSelectedPillBrush
                 ) {
                     Text(
-                        text = if (state.isDownloadingAppUpdate) "Downloading..." else "Download & Install",
+                        text = when {
+                            !BuildConfig.ENABLE_SELF_UPDATE -> "Update on Play Store"
+                            state.isDownloadingAppUpdate -> "Downloading..."
+                            else -> "Download & Install"
+                        },
                         color = GoldPalette.TextOnGold,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,

@@ -3,6 +3,8 @@ app/build/
 build/
 .idea/
 local.properties
+keystore.properties
+keystore/
 *.iml
 *.apk
 *.aab

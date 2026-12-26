@@ -185,10 +185,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Trigger Android APK package installer when an OTA update finishes downloading
+            // Trigger Android APK package installer when an OTA update finishes downloading (sideload)
             LaunchedEffect(controller) {
                 controller.installApkEvents.collect { apkFile ->
-                    if (!apkFile.exists()) return@collect
+                    if (!BuildConfig.ENABLE_SELF_UPDATE || !apkFile.exists()) return@collect
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
                             val permIntent = Intent(
@@ -209,6 +209,20 @@ class MainActivity : ComponentActivity() {
                         }
                         startActivity(installIntent)
                     } catch (_: Exception) {
+                    }
+                }
+            }
+
+            // Open Play Store listing on playStore distribution flavor
+            LaunchedEffect(controller) {
+                controller.openPlayStoreUpdateEvents.collect { appId ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$appId")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$appId")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {
+                        }
                     }
                 }
             }
