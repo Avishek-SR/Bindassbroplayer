@@ -207,15 +207,20 @@ private fun DownloadTaskRow(
     onPlay: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val sizeText = remember(task.bytesDownloaded, task.bytesTotal, task.status) {
+    val sizeText = remember(task.bytesDownloaded, task.bytesTotal, task.status, task.speedBytesPerSec) {
         val dlMb = task.bytesDownloaded / (1024.0 * 1024.0)
         val totMb = task.bytesTotal / (1024.0 * 1024.0)
+        val speedStr = when {
+            task.speedBytesPerSec >= 1024L * 1024L -> String.format(" • %.1f MB/s", task.speedBytesPerSec / (1024.0 * 1024.0))
+            task.speedBytesPerSec >= 1024L -> String.format(" • %d KB/s", task.speedBytesPerSec / 1024L)
+            else -> ""
+        }
         when {
             task.isCompleted && task.bytesTotal > 0 -> String.format("%.1f MB • Completed", totMb)
             task.isCompleted -> "Completed • Offline ready"
             task.isFailed -> "Failed or cancelled"
-            task.bytesTotal > 0 -> String.format("%.1f / %.1f MB (%d%%)", dlMb, totMb, task.progressPercent)
-            task.bytesDownloaded > 0 -> String.format("%.1f MB downloaded...", dlMb)
+            task.bytesTotal > 0 -> String.format("%.1f / %.1f MB (%d%%)%s", dlMb, totMb, task.progressPercent, speedStr)
+            task.bytesDownloaded > 0 -> String.format("%.1f MB downloaded...%s", dlMb, speedStr)
             else -> "Queued..."
         }
     }

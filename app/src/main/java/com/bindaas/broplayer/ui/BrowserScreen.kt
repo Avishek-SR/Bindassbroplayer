@@ -238,6 +238,8 @@ fun BrowserScreen(
                         SortOrder.DEFAULT -> filteredQueue
                         SortOrder.NUMBER -> filteredQueue.sortedBy { it.num }
                         SortOrder.NAME_ASC -> filteredQueue.sortedBy { it.name.lowercase() }
+                        SortOrder.NAME_DESC -> filteredQueue.sortedByDescending { it.name.lowercase() }
+                        SortOrder.RATING -> filteredQueue
                     }
                     orderedQueue.map { ch ->
                         GridCardModel(
@@ -274,6 +276,8 @@ fun BrowserScreen(
                         SortOrder.DEFAULT -> filtered
                         SortOrder.NUMBER -> filtered.sortedBy { it.num }
                         SortOrder.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
+                        SortOrder.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase() }
+                        SortOrder.RATING -> filtered.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
                     }
                     ordered.map { mv ->
                         GridCardModel(
@@ -311,6 +315,8 @@ fun BrowserScreen(
                         SortOrder.DEFAULT -> filtered
                         SortOrder.NUMBER -> filtered.sortedBy { it.num }
                         SortOrder.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
+                        SortOrder.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase() }
+                        SortOrder.RATING -> filtered.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
                     }
                     ordered.map { sr ->
                         GridCardModel(

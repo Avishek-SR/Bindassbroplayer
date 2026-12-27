@@ -11,9 +11,11 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.bindaas.broplayer.BuildConfig
+import com.bindaas.broplayer.data.ApkDownloadStatus
 import com.bindaas.broplayer.data.AppNotificationItem
 import com.bindaas.broplayer.data.AppSettings
 import com.bindaas.broplayer.data.AppUpdateInfo
+import com.bindaas.broplayer.data.BatchDownloadRequest
 import com.bindaas.broplayer.data.CustomOrderData
 import com.bindaas.broplayer.data.DeviceIdentity
 import com.bindaas.broplayer.data.DeviceIdentityManager
@@ -134,6 +136,7 @@ data class BindaasUiState(
     val showAppUpdateDialog: Boolean = false,
     val isDownloadingAppUpdate: Boolean = false,
     val appUpdateDownloadProgress: Int = 0,
+    val apkDownloadStatus: ApkDownloadStatus = ApkDownloadStatus(),
     val supportContact: SupportContactInfo = SupportContactInfo(),
     val notifications: List<AppNotificationItem> = emptyList(),
     val unreadNotificationsCount: Int = 0,
@@ -246,8 +249,8 @@ class PlayerController(context: Context) {
     private val _externalPlayEvents = MutableSharedFlow<Pair<PlaybackRequest, Int>>(extraBufferCapacity = 4)
     val externalPlayEvents: SharedFlow<Pair<PlaybackRequest, Int>> = _externalPlayEvents.asSharedFlow()
 
-    private val _installApkEvents = MutableSharedFlow<File>(extraBufferCapacity = 2)
-    val installApkEvents: SharedFlow<File> = _installApkEvents.asSharedFlow()
+    private val _installApkEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 2)
+    val installApkEvents: SharedFlow<Uri> = _installApkEvents.asSharedFlow()
 
     private val _openPlayStoreUpdateEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val openPlayStoreUpdateEvents: SharedFlow<String> = _openPlayStoreUpdateEvents.asSharedFlow()
@@ -264,6 +267,33 @@ class PlayerController(context: Context) {
         scope.launch {
             downloadManager.tasks.collect { taskMap ->
                 _state.update { it.copy(downloads = taskMap) }
+            }
+        }
+
+        scope.launch {
+            downloadManager.apkUpdateState.collect { apkSt ->
+                _state.update { cur ->
+                    val sameVersion = cur.availableAppUpdate == null || cur.availableAppUpdate.versionCode == apkSt.versionCode
+                    cur.copy(
+                        apkDownloadStatus = apkSt,
+                        isDownloadingAppUpdate = sameVersion && apkSt.isActive,
+                        appUpdateDownloadProgress = if (sameVersion) apkSt.progressPercent else 0
+                    )
+                }
+                val availVer = _state.value.availableAppUpdate?.versionCode ?: 0
+                if (apkSt.isCompleted && apkSt.versionCode >= BuildConfig.VERSION_CODE && (availVer == 0 || apkSt.versionCode == availVer) && downloadManager.shouldAutoPromptInstall(apkSt.dmId)) {
+                    downloadManager.markApkInstallPrompted(apkSt.dmId)
+                    runCatching { Uri.parse(apkSt.localUri) }.getOrNull()?.let { uri ->
+                        _installApkEvents.tryEmit(uri)
+                    }
+                } else if (apkSt.isFailed && sameVersionOrIdle(apkSt.versionCode)) {
+                    _state.update {
+                        it.copy(
+                            isDownloadingAppUpdate = false,
+                            statusBanner = "APK update download failed. Tap Download & Install to retry."
+                        )
+                    }
+                }
             }
         }
 
@@ -451,10 +481,28 @@ class PlayerController(context: Context) {
         }
     }
 
+    private fun sameVersionOrIdle(versionCode: Int): Boolean {
+        val avail = _state.value.availableAppUpdate?.versionCode ?: 0
+        return avail == 0 || avail == versionCode
+    }
+
+    fun onSystemDownloadComplete(dmId: Long) {
+        downloadManager.onSystemDownloadComplete(dmId)
+    }
+
     fun dismissAppUpdateDialog() {
         val upd = _state.value.availableAppUpdate
-        if (upd?.forceUpdate == true) return
+        if (upd?.forceUpdate == true && !_state.value.isDownloadingAppUpdate) return
         _state.update { it.copy(showAppUpdateDialog = false) }
+    }
+
+    fun reopenAppUpdateDialog() {
+        val cur = _state.value
+        if (cur.availableAppUpdate != null) {
+            _state.update { it.copy(showAppUpdateDialog = true) }
+        } else {
+            checkForAppUpdate(manualCheck = true)
+        }
     }
 
     fun downloadAndInstallAppUpdate() {
@@ -464,19 +512,25 @@ class PlayerController(context: Context) {
             _openPlayStoreUpdateEvents.tryEmit(BuildConfig.APPLICATION_ID)
             return
         }
-        if (_state.value.isDownloadingAppUpdate) return
-        scope.launch {
-            _state.update { it.copy(isDownloadingAppUpdate = true, appUpdateDownloadProgress = 0) }
-            val dest = File(appCtx.cacheDir, "updates/bindaas-update.apk")
-            val ok = PanelApiClient.downloadApkWithProgress(info.downloadUrl, dest) { pct ->
-                _state.update { it.copy(appUpdateDownloadProgress = pct) }
+        val st = downloadManager.enqueueApkUpdate(info)
+        if (st.isCompleted && st.localUri.isNotBlank()) {
+            downloadManager.markApkInstallPrompted(st.dmId)
+            runCatching { Uri.parse(st.localUri) }.getOrNull()?.let { uri ->
+                _installApkEvents.tryEmit(uri)
             }
-            _state.update { it.copy(isDownloadingAppUpdate = false) }
-            if (ok) {
-                _installApkEvents.tryEmit(dest)
-            } else {
-                _state.update { it.copy(statusBanner = "Failed to download APK update. Please try again.") }
+            return
+        }
+        if (st.isActive) {
+            _state.update {
+                it.copy(
+                    apkDownloadStatus = st,
+                    isDownloadingAppUpdate = true,
+                    appUpdateDownloadProgress = st.progressPercent,
+                    statusBanner = "Downloading v${info.versionName} in background (${st.savedDisplayPath})..."
+                )
             }
+        } else {
+            _state.update { it.copy(statusBanner = "Unable to start APK download. Please check connection and retry.") }
         }
     }
 
@@ -1768,26 +1822,26 @@ class PlayerController(context: Context) {
         if (episodes.isEmpty()) return
         val safeSeries = series.name.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(50).ifBlank { "Series" }
         val settings = _state.value.settings
-        var queued = 0
-        for (ep in episodes) {
-            val ext = ep.containerExt.ifBlank { guessExtFromUrl(ep.streamUrl) }
-            val sLabel = ep.seasonNum.toString().padStart(2, '0')
-            val eLabel = ep.episodeNum.toString().padStart(2, '0')
-            val added = downloadManager.enqueueDownload(
-                key = "ep_${ep.id}",
-                title = "${series.name} S${sLabel}E${eLabel} - ${ep.title}",
-                subtitle = "${series.name} • Season ${ep.seasonNum}",
-                streamUrl = ep.streamUrl,
-                subFolder = "Series/$safeSeries/Season ${ep.seasonNum}",
-                extension = ext,
-                settings = settings
-            )
-            if (added) queued++
-        }
-        _state.update {
-            it.copy(
-                statusBanner = if (queued > 0) "Queued $queued episodes from Season $seasonNum" else "All Season $seasonNum episodes already queued/downloaded"
-            )
+        scope.launch {
+            val batch = episodes.map { ep ->
+                val ext = ep.containerExt.ifBlank { guessExtFromUrl(ep.streamUrl) }
+                val sLabel = ep.seasonNum.toString().padStart(2, '0')
+                val eLabel = ep.episodeNum.toString().padStart(2, '0')
+                BatchDownloadRequest(
+                    key = "ep_${ep.id}",
+                    title = "${series.name} S${sLabel}E${eLabel} - ${ep.title}",
+                    subtitle = "${series.name} • Season ${ep.seasonNum}",
+                    streamUrl = ep.streamUrl,
+                    subFolder = "Series/$safeSeries/Season ${ep.seasonNum}",
+                    extension = ext
+                )
+            }
+            val queued = downloadManager.enqueueBatchDownloads(batch, settings)
+            _state.update {
+                it.copy(
+                    statusBanner = if (queued > 0) "Queued $queued episodes from Season $seasonNum" else "All Season $seasonNum episodes already queued/downloaded"
+                )
+            }
         }
     }
 
@@ -1796,26 +1850,26 @@ class PlayerController(context: Context) {
         if (allEpisodes.isEmpty()) return
         val safeSeries = series.name.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(50).ifBlank { "Series" }
         val settings = _state.value.settings
-        var queued = 0
-        for (ep in allEpisodes) {
-            val ext = ep.containerExt.ifBlank { guessExtFromUrl(ep.streamUrl) }
-            val sLabel = ep.seasonNum.toString().padStart(2, '0')
-            val eLabel = ep.episodeNum.toString().padStart(2, '0')
-            val added = downloadManager.enqueueDownload(
-                key = "ep_${ep.id}",
-                title = "${series.name} S${sLabel}E${eLabel} - ${ep.title}",
-                subtitle = "${series.name} • Season ${ep.seasonNum}",
-                streamUrl = ep.streamUrl,
-                subFolder = "Series/$safeSeries/Season ${ep.seasonNum}",
-                extension = ext,
-                settings = settings
-            )
-            if (added) queued++
-        }
-        _state.update {
-            it.copy(
-                statusBanner = if (queued > 0) "Queued $queued episodes for ${series.name}" else "All episodes already queued or downloaded"
-            )
+        scope.launch {
+            val batch = allEpisodes.map { ep ->
+                val ext = ep.containerExt.ifBlank { guessExtFromUrl(ep.streamUrl) }
+                val sLabel = ep.seasonNum.toString().padStart(2, '0')
+                val eLabel = ep.episodeNum.toString().padStart(2, '0')
+                BatchDownloadRequest(
+                    key = "ep_${ep.id}",
+                    title = "${series.name} S${sLabel}E${eLabel} - ${ep.title}",
+                    subtitle = "${series.name} • Season ${ep.seasonNum}",
+                    streamUrl = ep.streamUrl,
+                    subFolder = "Series/$safeSeries/Season ${ep.seasonNum}",
+                    extension = ext
+                )
+            }
+            val queued = downloadManager.enqueueBatchDownloads(batch, settings)
+            _state.update {
+                it.copy(
+                    statusBanner = if (queued > 0) "Queued $queued episodes for ${series.name}" else "All episodes already queued or downloaded"
+                )
+            }
         }
     }
 

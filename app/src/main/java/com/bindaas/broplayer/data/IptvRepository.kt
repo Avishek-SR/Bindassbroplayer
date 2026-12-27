@@ -69,8 +69,14 @@ object IptvHttpClients {
     }
 
     fun buildClient(allowInsecure: Boolean = true): OkHttpClient {
+        val disp = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         val builder = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .dispatcher(disp)
+            .connectionPool(ConnectionPool(16, 45, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -1058,6 +1064,15 @@ class IptvRepository {
         val num = clean.toLongOrNull()
         if (num != null && num > 0L) {
             return if (num > 10_000_000_000L) num / 1000L else num
+        }
+        val normalized = clean.replace('T', ' ').take(19)
+        if (normalized.length >= 19) {
+            try {
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(normalized)?.let {
+                    return it.time / 1000L
+                }
+            } catch (_: Exception) {
+            }
         }
         return try {
             val datePrefix = clean.take(10)

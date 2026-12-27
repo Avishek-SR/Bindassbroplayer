@@ -18,10 +18,12 @@ enum class MediaSection {
 }
 
 enum class SortOrder(val label: String) {
-    ADDED("Order by added"),
-    DEFAULT("Order by default"),
-    NUMBER("Order by number"),
-    NAME_ASC("Order by A-Z")
+    ADDED("Recently Updated"),
+    DEFAULT("Default Order"),
+    NUMBER("Order by Number"),
+    NAME_ASC("Order by A-Z"),
+    NAME_DESC("Order by Z-A"),
+    RATING("Top Rated")
 }
 
 data class SavedPlaylist(
@@ -286,7 +288,9 @@ data class DownloadTaskInfo(
     val status: Int = 1,
     val bytesDownloaded: Long = 0L,
     val bytesTotal: Long = 0L,
-    val localUri: String = ""
+    val localUri: String = "",
+    val speedBytesPerSec: Long = 0L,
+    val lastUpdatedAtMs: Long = 0L
 ) {
     val progressPercent: Int
         get() = if (bytesTotal > 0L) ((bytesDownloaded * 100L) / bytesTotal).toInt().coerceIn(0, 100) else 0
@@ -296,6 +300,28 @@ data class DownloadTaskInfo(
         get() = status == 16
     val isActive: Boolean
         get() = status == 1 || status == 2 || status == 4
+}
+
+data class ApkDownloadStatus(
+    val dmId: Long = -1L,
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val fileName: String = "",
+    val status: Int = 0,
+    val bytesDownloaded: Long = 0L,
+    val bytesTotal: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val localUri: String = "",
+    val savedDisplayPath: String = ""
+) {
+    val progressPercent: Int
+        get() = if (bytesTotal > 0L) ((bytesDownloaded * 100L) / bytesTotal).toInt().coerceIn(0, 100) else 0
+    val isActive: Boolean
+        get() = dmId > 0L && (status == 1 || status == 2 || status == 4)
+    val isCompleted: Boolean
+        get() = dmId > 0L && status == 8 && localUri.isNotBlank()
+    val isFailed: Boolean
+        get() = dmId > 0L && status == 16
 }
 
 data class DeviceLicenseInfo(

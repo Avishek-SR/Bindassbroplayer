@@ -25,14 +25,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Tv
@@ -42,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,8 +55,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,8 +73,36 @@ import com.bindaas.broplayer.data.DownloadTaskInfo
 import com.bindaas.broplayer.data.FavoriteEntry
 import com.bindaas.broplayer.data.IstTimeHelper
 import com.bindaas.broplayer.data.MediaSection
+import com.bindaas.broplayer.data.SeriesEpisode
 import com.bindaas.broplayer.data.SeriesItem
 import com.bindaas.broplayer.data.VodMovie
+
+private val EpisodeCodeRegex = Regex("^e0*(\\d+)$")
+
+private fun matchesEpisodeQuery(ep: SeriesEpisode, query: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return true
+    val epPad = "e" + ep.episodeNum.toString().padStart(2, '0')
+    val epRaw = "e${ep.episodeNum}"
+    val sePad = "s" + ep.seasonNum.toString().padStart(2, '0') + epPad
+    val seRaw = "s${ep.seasonNum}e${ep.episodeNum}"
+    val m = EpisodeCodeRegex.matchEntire(q)
+    if (m != null) {
+        val targetNum = m.groupValues[1].toIntOrNull()
+        if (targetNum != null) {
+            if (q.length >= 3 && q.startsWith("e0")) {
+                return ep.episodeNum == targetNum
+            }
+            return ep.episodeNum == targetNum || epPad.contains(q) || epRaw.contains(q)
+        }
+    }
+    return epPad.contains(q) ||
+        epRaw.contains(q) ||
+        sePad.contains(q) ||
+        seRaw.contains(q) ||
+        ep.episodeNum.toString().contains(q) ||
+        ep.title.lowercase().contains(q)
+}
 
 private val YearRegex = Regex("""(19\d{2}|20\d{2})""")
 
@@ -246,9 +281,19 @@ fun SeriesHeroDetailOverlay(
     val isFav = state.favorites.any { it.key == "series_${series.id}" }
     val seasons = state.selectedSeriesSeasons
     var activeSeasonIdx by remember(series.id, seasons) { mutableIntStateOf(0) }
+    var episodeSearchQuery by remember(series.id) { mutableStateOf("") }
+    var reverseEpisodeOrder by remember(series.id) { mutableStateOf(false) }
     val safeSeasonIdx = activeSeasonIdx.coerceIn(0, (seasons.size - 1).coerceAtLeast(0))
     val activeSeason = seasons.getOrNull(safeSeasonIdx)
     val currentEpisodes = activeSeason?.episodes.orEmpty()
+    val displayedEpisodes = remember(seasons, activeSeason, episodeSearchQuery, reverseEpisodeOrder) {
+        val baseList = if (episodeSearchQuery.isNotBlank()) {
+            seasons.flatMap { it.episodes }.filter { matchesEpisodeQuery(it, episodeSearchQuery) }
+        } else {
+            currentEpisodes
+        }
+        if (reverseEpisodeOrder) baseList.reversed() else baseList
+    }
     val firstEpisode = seasons.firstOrNull()?.episodes?.firstOrNull()
     val totalEpisodes = seasons.sumOf { it.episodes.size }
 
@@ -439,8 +484,116 @@ fun SeriesHeroDetailOverlay(
                 }
             }
 
-            items(currentEpisodes, key = { "ep_${it.id}" }) { ep ->
+            if (seasons.isNotEmpty() && !state.isLoadingSeriesDetail) {
+                item(key = "series_episode_search_bar") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(Color(0xFF151109), RoundedCornerShape(9.dp))
+                                .border(1.dp, GoldPalette.GoldHairline, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search Episodes",
+                                tint = GoldPalette.GoldPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (episodeSearchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search episodes (e.g. E01, E02, E100, or title)...",
+                                        color = GoldPalette.TextMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = episodeSearchQuery,
+                                    onValueChange = { episodeSearchQuery = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(GoldPalette.GoldBright),
+                                    textStyle = TextStyle(
+                                        color = GoldPalette.GoldBright,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (episodeSearchQuery.isNotEmpty()) {
+                                GoldFocusableSurface(
+                                    onClick = { episodeSearchQuery = "" },
+                                    shape = CircleShape,
+                                    backgroundBrush = GoldPalette.GoldTileBrush
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear Episode Search",
+                                        tint = GoldPalette.GoldBright,
+                                        modifier = Modifier.padding(4.dp).size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        GoldFocusableSurface(
+                            onClick = { reverseEpisodeOrder = !reverseEpisodeOrder },
+                            shape = RoundedCornerShape(9.dp),
+                            backgroundBrush = GoldPalette.GoldTileBrush
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = "Sort Episodes",
+                                    tint = GoldPalette.GoldBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (reverseEpisodeOrder) "Latest First" else "E01 → Latest",
+                                    color = GoldPalette.GoldBright,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (episodeSearchQuery.isNotBlank() && displayedEpisodes.isEmpty() && seasons.isNotEmpty()) {
+                item(key = "series_episode_no_match") {
+                    Text(
+                        text = "No episodes matching \"${episodeSearchQuery.trim()}\"",
+                        color = GoldPalette.TextMuted,
+                        fontSize = 13.5.sp,
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            items(displayedEpisodes, key = { "ep_${it.id}" }) { ep ->
                 val epDl = state.downloads["ep_${ep.id}"]
+                val epPad = ep.episodeNum.toString().padStart(2, '0')
+                val seasonPrefix = if (seasons.size > 1 && episodeSearchQuery.isNotBlank()) {
+                    "S${ep.seasonNum.toString().padStart(2, '0')} • "
+                } else {
+                    ""
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -472,7 +625,7 @@ fun SeriesHeroDetailOverlay(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "E${ep.episodeNum} • ${ep.title}",
+                                    text = "${seasonPrefix}E$epPad • ${ep.title}",
                                     color = GoldPalette.TextGoldLight,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,

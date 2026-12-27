@@ -1,5 +1,6 @@
 package com.bindaas.broplayer
 
+import android.app.DownloadManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -108,6 +109,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val downloadCompleteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id > 0L) {
+                controller.onSystemDownloadComplete(id)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = PlayerController(applicationContext)
@@ -117,6 +128,12 @@ class MainActivity : ComponentActivity() {
             pipReceiver,
             IntentFilter(ACTION_PIP_CONTROL),
             ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        ContextCompat.registerReceiver(
+            this,
+            downloadCompleteReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
         )
 
         hideSystemBars()
@@ -189,8 +206,8 @@ class MainActivity : ComponentActivity() {
 
             // Trigger Android APK package installer when an OTA update finishes downloading (sideload)
             LaunchedEffect(controller) {
-                controller.installApkEvents.collect { apkFile ->
-                    if (!BuildConfig.ENABLE_SELF_UPDATE || !apkFile.exists()) return@collect
+                controller.installApkEvents.collect { rawUri ->
+                    if (!BuildConfig.ENABLE_SELF_UPDATE) return@collect
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
                             val permIntent = Intent(
@@ -200,11 +217,13 @@ class MainActivity : ComponentActivity() {
                             startActivity(permIntent)
                             return@collect
                         }
-                        val apkUri = FileProvider.getUriForFile(
-                            this@MainActivity,
-                            "${packageName}.fileprovider",
-                            apkFile
-                        )
+                        val apkUri = if (rawUri.scheme.equals("file", ignoreCase = true) && !rawUri.path.isNullOrBlank()) {
+                            val file = java.io.File(rawUri.path!!)
+                            if (!file.exists()) return@collect
+                            FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", file)
+                        } else {
+                            rawUri
+                        }
                         val installIntent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(apkUri, "application/vnd.android.package-archive")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -480,6 +499,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         try {
             unregisterReceiver(pipReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(downloadCompleteReceiver)
         } catch (_: Exception) {
         }
         controller.releaseAll()

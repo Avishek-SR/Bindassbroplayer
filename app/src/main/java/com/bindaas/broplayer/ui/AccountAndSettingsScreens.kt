@@ -401,10 +401,19 @@ fun SettingsScreen(
         },
         SettingsGridTileModel(
             "Check App Update",
-            "v${BuildConfig.VERSION_NAME}",
+            when {
+                state.isDownloadingAppUpdate -> "Downloading ${state.appUpdateDownloadProgress}%"
+                state.apkDownloadStatus.isCompleted && state.apkDownloadStatus.versionCode > BuildConfig.VERSION_CODE ->
+                    "Install v${state.apkDownloadStatus.versionName}"
+                else -> "v${BuildConfig.VERSION_NAME}"
+            },
             Icons.Rounded.SystemUpdateAlt
         ) {
-            controller.checkForAppUpdate(manualCheck = true)
+            if (state.isDownloadingAppUpdate || (state.apkDownloadStatus.isCompleted && state.apkDownloadStatus.versionCode > BuildConfig.VERSION_CODE)) {
+                controller.reopenAppUpdateDialog()
+            } else {
+                controller.checkForAppUpdate(manualCheck = true)
+            }
         }
     )
 
