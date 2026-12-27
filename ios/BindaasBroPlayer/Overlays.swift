@@ -5,89 +5,33 @@ import SwiftUI
 struct DownloadsOverlayView: View {
     @EnvironmentObject private var controller: PlayerController
 
-    var body: some View {
-        let sorted = controller.downloads.values.sorted { lhs, rhs in
+    private var sortedTasks: [DownloadTaskInfo] {
+        controller.downloads.values.sorted { lhs, rhs in
             let lRank = lhs.isActive ? 0 : (lhs.isCompleted ? 1 : 2)
             let rRank = rhs.isActive ? 0 : (rhs.isCompleted ? 1 : 2)
             if lRank != rRank { return lRank < rRank }
             return lhs.taskId > rhs.taskId
         }
+    }
 
+    var body: some View {
+        let sorted = sortedTasks
         ZStack {
             Color.black.opacity(0.84).ignoresSafeArea().onTapGesture { controller.showDownloadsDialog = false }
             VStack(spacing: 12) {
-                HStack {
-                    Label("Downloads (\(sorted.count))", systemImage: "arrow.down.circle.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(GoldPalette.goldBright)
-                    Spacer()
-                    if sorted.contains(where: { $0.isCompleted || $0.isFailed }) {
-                        Button("Clear") { controller.clearFinishedDownloads() }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(GoldPalette.textGoldLight)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .goldCard(cornerRadius: 8)
-                    }
-                    Button("Close") { controller.showDownloadsDialog = false }
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(GoldPalette.textOnGold)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(GoldPalette.goldSelectedPill)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
+                headerRow(count: sorted.count, hasFinished: sorted.contains(where: { $0.isCompleted || $0.isFailed }))
                 Text("Saved to Files → On My iPhone → Bindaas Bro Player")
                     .font(.system(size: 11))
                     .foregroundColor(GoldPalette.textMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if sorted.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle").font(.system(size: 40)).foregroundColor(GoldPalette.goldPrimary.opacity(0.6))
-                        Text("No downloads yet").font(.system(size: 15, weight: .bold)).foregroundColor(GoldPalette.goldBright)
-                        Text("Tap Download on any Movie or Episode for offline playback.")
-                            .font(.system(size: 12))
-                            .foregroundColor(GoldPalette.textMuted)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.vertical, 40)
+                    emptyView
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 8) {
                             ForEach(sorted) { task in
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(task.title)
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundColor(GoldPalette.goldBright)
-                                            .lineLimit(1)
-                                        Text(downloadDetailText(task))
-                                            .font(.system(size: 11))
-                                            .foregroundColor(task.isFailed ? GoldPalette.errorRose : GoldPalette.textMuted)
-                                            .lineLimit(1)
-                                        if task.isActive || task.isCompleted {
-                                            ProgressView(value: task.isCompleted ? 1.0 : Double(task.progressPercent) / 100.0)
-                                                .tint(GoldPalette.goldBright)
-                                        }
-                                    }
-                                    if task.isCompleted {
-                                        Button { controller.playOfflineDownload(task) } label: {
-                                            Text("Play")
-                                                .font(.system(size: 12, weight: .bold))
-                                                .foregroundColor(GoldPalette.textOnGold)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 7)
-                                                .background(GoldPalette.goldSelectedPill)
-                                                .clipShape(RoundedRectangle(cornerRadius: 7))
-                                        }
-                                    }
-                                    Button { controller.removeDownload(task.key) } label: {
-                                        Image(systemName: "trash").foregroundColor(GoldPalette.amberWarn)
-                                    }
-                                }
-                                .padding(10)
-                                .goldCard(cornerRadius: 10, background: GoldPalette.obsidianCard, borderColor: GoldPalette.goldHairline)
+                                taskRow(task)
                             }
                         }
                     }
@@ -99,6 +43,77 @@ struct DownloadsOverlayView: View {
             .goldCard(cornerRadius: 16, background: GoldPalette.obsidianPanel, borderColor: GoldPalette.goldPrimary, borderWidth: 1.4)
             .padding(18)
         }
+    }
+
+    private func headerRow(count: Int, hasFinished: Bool) -> some View {
+        HStack {
+            Label("Downloads (\(count))", systemImage: "arrow.down.circle.fill")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(GoldPalette.goldBright)
+            Spacer()
+            if hasFinished {
+                Button("Clear") { controller.clearFinishedDownloads() }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(GoldPalette.textGoldLight)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .goldCard(cornerRadius: 8)
+            }
+            Button("Close") { controller.showDownloadsDialog = false }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(GoldPalette.textOnGold)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(GoldPalette.goldSelectedPill)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle").font(.system(size: 40)).foregroundColor(GoldPalette.goldPrimary.opacity(0.6))
+            Text("No downloads yet").font(.system(size: 15, weight: .bold)).foregroundColor(GoldPalette.goldBright)
+            Text("Tap Download on any Movie or Episode for offline playback.")
+                .font(.system(size: 12))
+                .foregroundColor(GoldPalette.textMuted)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 40)
+    }
+
+    private func taskRow(_ task: DownloadTaskInfo) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(GoldPalette.goldBright)
+                    .lineLimit(1)
+                Text(downloadDetailText(task))
+                    .font(.system(size: 11))
+                    .foregroundColor(task.isFailed ? GoldPalette.errorRose : GoldPalette.textMuted)
+                    .lineLimit(1)
+                if task.isActive || task.isCompleted {
+                    ProgressView(value: task.isCompleted ? 1.0 : Double(task.progressPercent) / 100.0)
+                        .tint(GoldPalette.goldBright)
+                }
+            }
+            if task.isCompleted {
+                Button { controller.playOfflineDownload(task) } label: {
+                    Text("Play")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(GoldPalette.textOnGold)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(GoldPalette.goldSelectedPill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+            }
+            Button { controller.removeDownload(task.key) } label: {
+                Image(systemName: "trash").foregroundColor(GoldPalette.amberWarn)
+            }
+        }
+        .padding(10)
+        .goldCard(cornerRadius: 10, background: GoldPalette.obsidianCard, borderColor: GoldPalette.goldHairline)
     }
 
     private func downloadDetailText(_ t: DownloadTaskInfo) -> String {

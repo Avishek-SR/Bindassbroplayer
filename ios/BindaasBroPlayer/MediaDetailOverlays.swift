@@ -248,64 +248,72 @@ struct SeriesHeroDetailView: View {
 
                         // Episodes List
                         ForEach(displayedEpisodes) { ep in
-                            let dl = controller.downloads["ep_\(ep.id)"]
-                            let resumeMs = controller.resumeHistory.first { $0.key == "ep_\(ep.id)" }?.positionMs ?? 0
-                            HStack(spacing: 12) {
-                                Button {
-                                    controller.playEpisode(series, ep: ep, resumePosMs: resumeMs)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text("S\(String(format: "%02d", ep.seasonNum))E\(String(format: "%02d", ep.episodeNum))")
-                                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                            .foregroundColor(GoldPalette.textOnGold)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 5)
-                                            .background(GoldPalette.goldSelectedPill)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(ep.title)
-                                                .font(.system(size: 13.5, weight: .semibold))
-                                                .foregroundColor(GoldPalette.textGoldLight)
-                                                .lineLimit(1)
-                                            HStack(spacing: 8) {
-                                                if !ep.duration.isEmpty {
-                                                    Text(ep.duration).font(.system(size: 11)).foregroundColor(GoldPalette.textMuted)
-                                                }
-                                                if resumeMs > 10_000 {
-                                                    Text("Resume \(max(1, Int(resumeMs / 60_000)))m").font(.system(size: 11, weight: .semibold)).foregroundColor(GoldPalette.goldPrimary)
-                                                }
-                                            }
-                                        }
-                                        Spacer()
-                                    }
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    if let t = dl, t.isCompleted {
-                                        controller.playOfflineDownload(t)
-                                    } else if let t = dl, t.isActive {
-                                        controller.showDownloadsDialog = true
-                                    } else {
-                                        controller.downloadEpisode(series, ep: ep)
-                                    }
-                                } label: {
-                                    Image(systemName: dl?.isCompleted == true ? "checkmark.circle.fill" : (dl?.isActive == true ? "arrow.down.circle.dotted" : "arrow.down.circle"))
-                                        .font(.system(size: 20))
-                                        .foregroundColor(dl?.isCompleted == true ? GoldPalette.liveGreen : GoldPalette.goldBright)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .goldCard(cornerRadius: 10, background: GoldPalette.obsidianCard, borderColor: GoldPalette.goldHairline)
-                            .padding(.horizontal, 18)
+                            episodeRow(ep)
                         }
                     }
                 }
                 .padding(.bottom, 30)
             }
         }
+    }
+
+    private func episodeRow(_ ep: SeriesEpisode) -> some View {
+        let dl = controller.downloads["ep_\(ep.id)"]
+        let resumeMs = controller.resumeHistory.first { $0.key == "ep_\(ep.id)" }?.positionMs ?? 0
+        let codeLabel = "S\(String(format: "%02d", ep.seasonNum))E\(String(format: "%02d", ep.episodeNum))"
+        let dlIcon = dl?.isCompleted == true ? "checkmark.circle.fill" : (dl?.isActive == true ? "arrow.down.circle.dotted" : "arrow.down.circle")
+        return HStack(spacing: 12) {
+            Button {
+                controller.playEpisode(series, ep: ep, resumePosMs: resumeMs)
+            } label: {
+                HStack(spacing: 10) {
+                    Text(codeLabel)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(GoldPalette.textOnGold)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(GoldPalette.goldSelectedPill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ep.title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(GoldPalette.textGoldLight)
+                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            if !ep.duration.isEmpty {
+                                Text(ep.duration).font(.system(size: 11)).foregroundColor(GoldPalette.textMuted)
+                            }
+                            if resumeMs > 10_000 {
+                                Text("Resume \(max(1, Int(resumeMs / 60_000)))m")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(GoldPalette.goldPrimary)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if let t = dl, t.isCompleted {
+                    controller.playOfflineDownload(t)
+                } else if let t = dl, t.isActive {
+                    controller.showDownloadsDialog = true
+                } else {
+                    controller.downloadEpisode(series, ep: ep)
+                }
+            } label: {
+                Image(systemName: dlIcon)
+                    .font(.system(size: 20))
+                    .foregroundColor(dl?.isCompleted == true ? GoldPalette.liveGreen : GoldPalette.goldBright)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .goldCard(cornerRadius: 10, background: GoldPalette.obsidianCard, borderColor: GoldPalette.goldHairline)
+        .padding(.horizontal, 18)
     }
 }
 

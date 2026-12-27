@@ -46,7 +46,7 @@ enum VideoAspectMode: Int, CaseIterable {
 /// fallback, PiP coordination, audio/subtitle track selection, and bitrate capping.
 @MainActor
 final class AvPlayerEngine: NSObject, ObservableObject {
-    @Published private(set) var player = AVPlayer()
+    nonisolated(unsafe) let player = AVPlayer()
     @Published var isBuffering: Bool = false
     @Published var isPlaying: Bool = false
     @Published var errorText: String = ""
@@ -70,10 +70,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     ]
 
     private var triedAutoFallback = false
-    private var timeObserver: Any?
+    nonisolated(unsafe) private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var timeControlObserver: NSKeyValueObservation?
-    private var endObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var endObserver: NSObjectProtocol?
     private var pipController: AVPictureInPictureController?
     private var onProgressTick: ((Int64, Int64) -> Void)?
     private var tickCount = 0

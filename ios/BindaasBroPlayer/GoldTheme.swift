@@ -130,10 +130,10 @@ enum GoldPalette {
     )
 }
 
-struct GoldCardStyle: ViewModifier {
+struct GoldCardStyle<BG: ShapeStyle, Border: ShapeStyle>: ViewModifier {
     var cornerRadius: CGFloat = 14
-    var background: LinearGradient = GoldPalette.goldTile
-    var borderColor: Color = GoldPalette.goldPrimary.opacity(0.36)
+    var background: BG
+    var borderColor: Border
     var borderWidth: CGFloat = 1
 
     func body(content: Content) -> some View {
@@ -148,9 +148,9 @@ struct GoldCardStyle: ViewModifier {
 }
 
 extension View {
-    func goldCard(
+    func goldCard<BG: ShapeStyle>(
         cornerRadius: CGFloat = 14,
-        background: LinearGradient = GoldPalette.goldTile,
+        background: BG = GoldPalette.goldTile,
         borderColor: Color = GoldPalette.goldPrimary.opacity(0.36),
         borderWidth: CGFloat = 1
     ) -> some View {
