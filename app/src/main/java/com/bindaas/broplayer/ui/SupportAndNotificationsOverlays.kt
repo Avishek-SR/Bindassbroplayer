@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,10 +34,14 @@ import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -50,10 +55,17 @@ fun NotificationsOverlay(
     state: BindaasUiState,
     controller: PlayerController
 ) {
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { closeFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xD9050407))
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -67,10 +79,7 @@ fun NotificationsOverlay(
                 .clip(RoundedCornerShape(18.dp))
                 .background(GoldPalette.GlassicoPanelBrush)
                 .border(BorderStroke(1.5.dp, GoldPalette.GoldBright), RoundedCornerShape(18.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {}
+                .focusGroup()
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -127,6 +136,7 @@ fun NotificationsOverlay(
                     }
                     GoldFocusableSurface(
                         onClick = { controller.setShowNotificationsDialog(false) },
+                        focusRequester = closeFocus,
                         shape = RoundedCornerShape(8.dp),
                         backgroundBrush = GoldPalette.GlassicoCardBrush
                     ) {
@@ -241,10 +251,17 @@ fun ContactSupportOverlay(
         }
     }
 
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { closeFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xD9050407))
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -258,10 +275,7 @@ fun ContactSupportOverlay(
                 .clip(RoundedCornerShape(18.dp))
                 .background(GoldPalette.GlassicoPanelBrush)
                 .border(BorderStroke(1.5.dp, GoldPalette.GoldBright), RoundedCornerShape(18.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {}
+                .focusGroup()
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -296,6 +310,7 @@ fun ContactSupportOverlay(
                 }
                 GoldFocusableSurface(
                     onClick = { controller.setShowContactDialog(false) },
+                    focusRequester = closeFocus,
                     shape = RoundedCornerShape(8.dp),
                     backgroundBrush = GoldPalette.GlassicoCardBrush
                 ) {

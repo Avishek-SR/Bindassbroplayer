@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +30,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -61,6 +66,12 @@ fun TrialExpiredGateOverlay(
         cm?.setPrimaryClip(ClipData.newPlainText(label, value))
     }
 
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { primaryFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -73,8 +84,9 @@ fun TrialExpiredGateOverlay(
                 .fillMaxWidth(0.92f)
                 .background(GoldPalette.ObsidianPanel, RoundedCornerShape(18.dp))
                 .border(1.8.dp, GoldPalette.GoldBright, RoundedCornerShape(18.dp))
-                .padding(22.dp)
-                .verticalScroll(rememberScrollState()),
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(22.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -143,6 +155,7 @@ fun TrialExpiredGateOverlay(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GoldFocusableSurface(
                         onClick = { controller.syncCloudNow() },
+                        focusRequester = primaryFocus,
                         shape = RoundedCornerShape(9.dp),
                         backgroundBrush = GoldPalette.GoldSelectedPillBrush
                     ) {

@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,11 +26,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -175,20 +169,10 @@ fun GoldFocusableSurface(
         .clip(shape)
         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
         .onFocusChanged { state ->
-            isFocused = state.isFocused
-            if (state.isFocused) onFocused?.invoke()
+            val nowFocused = state.isFocused || state.hasFocus
+            isFocused = nowFocused
+            if (nowFocused) onFocused?.invoke()
         }
-        .onPreviewKeyEvent { ev ->
-            if (enabled && ev.type == KeyEventType.KeyUp &&
-                (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
-            ) {
-                onClick()
-                true
-            } else {
-                false
-            }
-        }
-        .focusable(enabled = enabled)
         .background(if (isFocused) focusedBackgroundBrush else backgroundBrush, shape)
         .border(
             BorderStroke(if (isFocused) focusedBorderWidth else normalBorderWidth, borderColor),

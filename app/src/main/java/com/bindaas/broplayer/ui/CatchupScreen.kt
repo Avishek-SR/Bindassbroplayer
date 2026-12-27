@@ -493,14 +493,7 @@ private fun CatchupChannelRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyUp && (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .background(
                 when {
                     focused -> Brush.horizontalGradient(listOf(Color(0xFF42300C), Color(0xFF211706)))

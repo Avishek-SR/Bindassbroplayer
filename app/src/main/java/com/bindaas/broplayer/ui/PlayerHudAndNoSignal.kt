@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -74,6 +75,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -881,12 +885,17 @@ fun FullscreenPlayerHudOverlay(
                 .fillMaxHeight()
                 .width(310.dp)
         ) {
+            val audioCloseFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(40L)
+                runCatching { audioCloseFocus.requestFocus() }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xEE110D07))
                     .border(1.dp, GoldPalette.GoldPrimary.copy(alpha = 0.65f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .focusGroup()
                     .padding(14.dp)
             ) {
                 Row(
@@ -895,7 +904,7 @@ fun FullscreenPlayerHudOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Audio Language", color = GoldPalette.GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    GoldFocusableSurface(onClick = { showAudioPicker = false }, shape = RoundedCornerShape(6.dp)) {
+                    GoldFocusableSurface(onClick = { showAudioPicker = false }, focusRequester = audioCloseFocus, shape = RoundedCornerShape(6.dp)) {
                         Text("Close", color = GoldPalette.TextGoldLight, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                     }
                 }
@@ -992,12 +1001,17 @@ fun FullscreenPlayerHudOverlay(
                 .fillMaxHeight()
                 .width(320.dp)
         ) {
+            val qualCloseFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(40L)
+                runCatching { qualCloseFocus.requestFocus() }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xEE110D07))
                     .border(1.dp, GoldPalette.GoldPrimary.copy(alpha = 0.65f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .focusGroup()
                     .padding(14.dp)
             ) {
                 Row(
@@ -1009,7 +1023,7 @@ fun FullscreenPlayerHudOverlay(
                         Text("Stream Quality", color = GoldPalette.GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text("Server video resolutions & bitrates", color = GoldPalette.TextMuted, fontSize = 11.sp)
                     }
-                    GoldFocusableSurface(onClick = { showQualityPicker = false }, shape = RoundedCornerShape(6.dp)) {
+                    GoldFocusableSurface(onClick = { showQualityPicker = false }, focusRequester = qualCloseFocus, shape = RoundedCornerShape(6.dp)) {
                         Text("Close", color = GoldPalette.TextGoldLight, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                     }
                 }
@@ -1142,12 +1156,17 @@ fun FullscreenPlayerHudOverlay(
                 .fillMaxHeight()
                 .width(300.dp)
         ) {
+            val chDrawerFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(40L)
+                runCatching { chDrawerFocus.requestFocus() }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xEE110D07))
                     .border(1.dp, GoldPalette.GoldPrimary.copy(alpha = 0.6f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .focusGroup()
                     .padding(12.dp)
             ) {
                 Row(
@@ -1156,7 +1175,7 @@ fun FullscreenPlayerHudOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Live Channels (${channelQueue.size})", color = GoldPalette.GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    GoldFocusableSurface(onClick = { showChannelDrawer = false }, shape = RoundedCornerShape(6.dp)) {
+                    GoldFocusableSurface(onClick = { showChannelDrawer = false }, focusRequester = chDrawerFocus, shape = RoundedCornerShape(6.dp)) {
                         Text("Close", color = GoldPalette.TextGoldLight, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                     }
                 }

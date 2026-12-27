@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -287,8 +288,27 @@ class MainActivity : ComponentActivity() {
             }
 
             Box(modifier = Modifier.fillMaxSize().background(GoldPalette.ObsidianBg)) {
+                val hasTopModal = !isInPipModeState && state.currentScreen !is AppScreen.Player && (
+                    state.showDownloadsDialog ||
+                        state.showCategoryLockManager ||
+                        state.parentalModalMode != null ||
+                        state.showTrialExpiredGate ||
+                        state.showAppUpdateDialog ||
+                        state.showNotificationsDialog ||
+                        state.showContactDialog
+                )
+                val hasGlobalOverlay = !isInPipModeState && state.currentScreen !is AppScreen.Player && (
+                    hasTopModal ||
+                        state.selectedMovieForDetail != null ||
+                        state.selectedSeriesForDetail != null ||
+                        state.selectedPersonName != null
+                )
+
                 AnimatedContent(
                     targetState = state.currentScreen,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusProperties { canFocus = !hasGlobalOverlay },
                     transitionSpec = {
                         val isLivePreviewPlayerHandoff =
                             (initialState is AppScreen.Browser && (initialState as AppScreen.Browser).section == MediaSection.LIVE &&
@@ -372,6 +392,9 @@ class MainActivity : ComponentActivity() {
                 if (!isInPipModeState) {
                     AnimatedContent(
                         targetState = if (state.currentScreen !is AppScreen.Player) state.selectedMovieForDetail else null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = !hasTopModal },
                         transitionSpec = {
                             (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
                                 .togetherWith(fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160)))
@@ -385,6 +408,9 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedContent(
                         targetState = if (state.currentScreen !is AppScreen.Player) state.selectedSeriesForDetail else null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = !hasTopModal },
                         transitionSpec = {
                             (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
                                 .togetherWith(fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160)))
@@ -398,6 +424,9 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedContent(
                         targetState = if (state.currentScreen !is AppScreen.Player) state.selectedPersonName else null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = !hasTopModal },
                         transitionSpec = {
                             (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)))
                                 .togetherWith(fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(160)))

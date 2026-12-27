@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,12 +63,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -426,7 +431,20 @@ fun SettingsScreen(
         val gridCols = if (maxWidth < 740.dp) 3 else 4
         val rows = tiles.chunked(gridCols)
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        val settingsGridCanFocus = activeDialog == null &&
+            !state.showParentalHub &&
+            !state.showCategoryLockManager &&
+            state.parentalModalMode == null &&
+            !state.showAppUpdateDialog &&
+            !state.showNotificationsDialog &&
+            !state.showContactDialog &&
+            !state.showDownloadsDialog
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = settingsGridCanFocus }
+        ) {
             // Clean Reference Header: Back Arrow on left, Centered Settings Title
             Box(modifier = Modifier.fillMaxWidth()) {
                 GoldFocusableSurface(
@@ -485,6 +503,9 @@ fun SettingsScreen(
         }
 
         // Back button closes inner settings sub-dialog cleanly instead of exiting Settings
+        BackHandler(enabled = state.showParentalHub) {
+            controller.closeParentalControlHub()
+        }
         BackHandler(enabled = activeDialog != null) {
             activeDialog = null
         }
@@ -682,10 +703,15 @@ private fun ParentalControlHubOverlay(
     controller: PlayerController
 ) {
     val s = state.settings
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 controller.closeParentalControlHub()
             }
@@ -697,9 +723,9 @@ private fun ParentalControlHubOverlay(
                 .fillMaxWidth(0.76f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -715,6 +741,7 @@ private fun ParentalControlHubOverlay(
                 )
                 GoldFocusableSurface(
                     onClick = { controller.closeParentalControlHub() },
+                    focusRequester = firstFocus,
                     shape = RoundedCornerShape(8.dp),
                     backgroundBrush = GoldPalette.GoldSelectedPillBrush
                 ) {
@@ -804,10 +831,16 @@ private fun AutomaticSettingsDialog(
     )
     val autoModes = listOf("Smart 24h (Fastest)", "Every App Launch", "Manual Only")
 
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -817,9 +850,9 @@ private fun AutomaticSettingsDialog(
                 .fillMaxWidth(0.76f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -828,7 +861,7 @@ private fun AutomaticSettingsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Automatic & Playback Options", color = GoldPalette.GoldBright, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                GoldFocusableSurface(onClick = onDismiss, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
+                GoldFocusableSurface(onClick = onDismiss, focusRequester = firstFocus, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
                     Text("Done", color = GoldPalette.TextOnGold, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
@@ -890,10 +923,16 @@ private fun SubtitleSettingsDialog(
     val scales = listOf("Small", "Normal", "Large")
     val langs = listOf("" to "Auto", "en" to "English", "hi" to "Hindi", "ta" to "Tamil", "te" to "Telugu", "ar" to "Arabic", "es" to "Spanish")
 
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -903,9 +942,9 @@ private fun SubtitleSettingsDialog(
                 .fillMaxWidth(0.76f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .padding(20.dp)
-                .verticalScroll(rememberScrollState()),
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -914,7 +953,7 @@ private fun SubtitleSettingsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Subtitle Settings", color = GoldPalette.GoldBright, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                GoldFocusableSurface(onClick = onDismiss, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
+                GoldFocusableSurface(onClick = onDismiss, focusRequester = firstFocus, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
                     Text("Done", color = GoldPalette.TextOnGold, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
@@ -956,10 +995,22 @@ private fun SettingsOptionListDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val selectedFocus = remember(title, options.size) { FocusRequester() }
+    val closeFocus = remember(title) { FocusRequester() }
+    LaunchedEffect(title, options.size) {
+        kotlinx.coroutines.delay(40L)
+        if (options.isNotEmpty()) {
+            runCatching { selectedFocus.requestFocus() }
+        } else {
+            runCatching { closeFocus.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -969,7 +1020,7 @@ private fun SettingsOptionListDialog(
                 .fillMaxWidth(0.58f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .focusGroup()
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -979,15 +1030,17 @@ private fun SettingsOptionListDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(title, color = GoldPalette.GoldBright, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                GoldFocusableSurface(onClick = onDismiss, shape = RoundedCornerShape(8.dp)) {
+                GoldFocusableSurface(onClick = onDismiss, focusRequester = closeFocus, shape = RoundedCornerShape(8.dp)) {
                     Icon(Icons.Rounded.Close, "Close", tint = GoldPalette.TextGoldLight, modifier = Modifier.padding(6.dp).size(18.dp))
                 }
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(options.indices.toList()) { idx ->
                     val selected = idx == selectedIndex
+                    val targetIdx = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
                     GoldFocusableSurface(
                         onClick = { onSelect(idx) },
+                        focusRequester = if (idx == targetIdx) selectedFocus else null,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(9.dp),
                         backgroundBrush = if (selected) GoldPalette.GoldSelectedPillBrush else GoldPalette.GoldTileBrush
@@ -1022,10 +1075,22 @@ private fun CategoryHidePickerDialog(
     onToggle: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val firstItemFocus = remember(title) { FocusRequester() }
+    val doneFocus = remember(title) { FocusRequester() }
+    LaunchedEffect(title, categories.isEmpty()) {
+        kotlinx.coroutines.delay(40L)
+        if (categories.isNotEmpty()) {
+            runCatching { firstItemFocus.requestFocus() }
+        } else {
+            runCatching { doneFocus.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -1035,7 +1100,7 @@ private fun CategoryHidePickerDialog(
                 .fillMaxSize(0.84f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .focusGroup()
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1046,9 +1111,9 @@ private fun CategoryHidePickerDialog(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(title, color = GoldPalette.GoldBright, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Tap a category to hide or unhide it", color = GoldPalette.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Use remote Up/Down & press OK to hide or show a category", color = GoldPalette.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                GoldFocusableSurface(onClick = onDismiss, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
+                GoldFocusableSurface(onClick = onDismiss, focusRequester = doneFocus, shape = RoundedCornerShape(8.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
                     Text("Done", color = GoldPalette.TextOnGold, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
@@ -1058,10 +1123,12 @@ private fun CategoryHidePickerDialog(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(categories, key = { it.id }) { cat ->
+                    items(categories.indices.toList(), key = { idx -> categories[idx].id }) { idx ->
+                        val cat = categories[idx]
                         val isHidden = hiddenIds.contains(cat.id)
                         GoldFocusableSurface(
                             onClick = { onToggle(cat.id) },
+                            focusRequester = if (idx == 0) firstItemFocus else null,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(9.dp),
                             backgroundBrush = if (isHidden) GoldPalette.GoldTileBrush else GoldPalette.GoldHeroTileBrush
@@ -1108,28 +1175,36 @@ private fun SettingActionRow(
     actionLabel: String,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF0E0B07), RoundedCornerShape(8.dp))
-            .border(1.dp, GoldPalette.GoldHairline, RoundedCornerShape(8.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    GoldFocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        backgroundBrush = BrushTileFallback
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = GoldPalette.TextGoldLight, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = GoldPalette.TextMuted, fontSize = 11.sp)
-        }
-        Spacer(Modifier.width(12.dp))
-        GoldFocusableSurface(onClick = onClick, shape = RoundedCornerShape(7.dp), backgroundBrush = GoldPalette.GoldSelectedPillBrush) {
-            Text(
-                text = actionLabel,
-                color = GoldPalette.TextOnGold,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = GoldPalette.TextGoldLight, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = GoldPalette.TextMuted, fontSize = 11.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .background(GoldPalette.GoldSelectedPillBrush, RoundedCornerShape(7.dp))
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = GoldPalette.TextOnGold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
@@ -1160,7 +1235,8 @@ private fun SettingToggleRow(
             }
             Switch(
                 checked = checked,
-                onCheckedChange = onToggle,
+                onCheckedChange = null,
+                modifier = Modifier.focusProperties { canFocus = false },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = GoldPalette.TextOnGold,
                     checkedTrackColor = GoldPalette.GoldBright,

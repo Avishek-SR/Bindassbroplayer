@@ -3,6 +3,7 @@ package com.bindaas.broplayer.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,10 +29,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,10 +64,17 @@ fun DownloadsModalOverlay(
         )
     }
 
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { closeFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.84f))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 controller.setShowDownloads(false)
             }
@@ -74,7 +86,7 @@ fun DownloadsModalOverlay(
                 .fillMaxSize(0.9f)
                 .background(GoldPalette.ObsidianPanel, RoundedCornerShape(14.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary, RoundedCornerShape(14.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .focusGroup()
                 .padding(18.dp)
         ) {
             Row(
@@ -128,6 +140,7 @@ fun DownloadsModalOverlay(
                     }
                     GoldFocusableSurface(
                         onClick = { controller.setShowDownloads(false) },
+                        focusRequester = closeFocus,
                         shape = RoundedCornerShape(8.dp),
                         backgroundBrush = GoldPalette.GoldSelectedPillBrush
                     ) {

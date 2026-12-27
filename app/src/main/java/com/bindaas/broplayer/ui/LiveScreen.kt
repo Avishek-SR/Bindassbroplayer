@@ -1246,14 +1246,7 @@ private fun LiveCategoryRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyUp && (ev.key == Key.DirectionCenter || ev.key == Key.Enter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .then(
                 if (isDragging) Modifier.border(1.5.dp, GoldPalette.GoldBright, RoundedCornerShape(6.dp))
                 else Modifier
@@ -1339,7 +1332,7 @@ private fun LiveChannelRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
                 if (isOk && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount >= 4 && !longPressHandled) {
@@ -1347,17 +1340,12 @@ private fun LiveChannelRow(
                     onToggleFavorite()
                     return@onPreviewKeyEvent true
                 }
-                if (isOk && ev.type == KeyEventType.KeyUp) {
-                    if (longPressHandled) {
-                        longPressHandled = false
-                    } else {
-                        onClick()
-                    }
+                if (isOk && ev.type == KeyEventType.KeyUp && longPressHandled) {
+                    longPressHandled = false
                     return@onPreviewKeyEvent true
                 }
                 false
             }
-            .focusable()
             .then(
                 if (isDragging) Modifier.border(1.5.dp, GoldPalette.GoldBright, RoundedCornerShape(6.dp))
                 else Modifier
@@ -1433,6 +1421,7 @@ private fun LiveChannelRow(
         Box(
             modifier = Modifier
                 .size(26.dp)
+                .focusProperties { canFocus = false }
                 .clickable(onClick = onToggleFavorite),
             contentAlignment = Alignment.Center
         ) {

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -16,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +75,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -194,7 +200,11 @@ fun PlaylistManagerScreen(
             .background(GoldPalette.ObsidianAmbientBrush)
             .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = selectedPlaylistForMenu == null }
+        ) {
             // GLASSICO TOP HEADER BAR
             Row(
                 modifier = Modifier
@@ -734,14 +744,24 @@ fun PlaylistManagerScreen(
             }
         }
 
+        BackHandler(enabled = selectedPlaylistForMenu != null) {
+            selectedPlaylistForMenu = null
+        }
+
         // POPUP ACTION MENU WHEN CLICKING A ROUND PLAYLIST PROFILE
         val modalPl = selectedPlaylistForMenu
         if (modalPl != null) {
             val modalIsActive = state.activePlaylist?.id == modalPl.id
+            val connectFocus = remember(modalPl.id) { FocusRequester() }
+            LaunchedEffect(modalPl.id) {
+                kotlinx.coroutines.delay(40L)
+                runCatching { connectFocus.requestFocus() }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xCC050407))
+                    .focusProperties { canFocus = false }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -754,10 +774,7 @@ fun PlaylistManagerScreen(
                         .clip(RoundedCornerShape(20.dp))
                         .background(GoldPalette.GlassicoPanelBrush)
                         .border(BorderStroke(1.5.dp, GoldPalette.GoldBright), RoundedCornerShape(20.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
+                        .focusGroup()
                         .padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -792,6 +809,7 @@ fun PlaylistManagerScreen(
                                 selectedPlaylistForMenu = null
                                 controller.selectAndLoadPlaylist(modalPl)
                             },
+                            focusRequester = connectFocus,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
                             backgroundBrush = GoldPalette.GoldSelectedPillBrush

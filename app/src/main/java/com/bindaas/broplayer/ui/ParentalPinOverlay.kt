@@ -3,6 +3,7 @@ package com.bindaas.broplayer.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +41,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,10 +123,17 @@ fun ParentalPinOverlay(
         }
     }
 
+    val firstKeyFocus = remember(mode) { FocusRequester() }
+    LaunchedEffect(mode) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { firstKeyFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             .padding(24.dp),
         contentAlignment = Alignment.Center
@@ -126,9 +143,35 @@ fun ParentalPinOverlay(
                 .width(420.dp)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(18.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary.copy(alpha = 0.78f), RoundedCornerShape(18.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .padding(horizontal = 22.dp, vertical = 14.dp)
-                .verticalScroll(rememberScrollState()),
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
+                    val digit = when (ev.key) {
+                        Key.Zero, Key.NumPad0 -> "0"
+                        Key.One, Key.NumPad1 -> "1"
+                        Key.Two, Key.NumPad2 -> "2"
+                        Key.Three, Key.NumPad3 -> "3"
+                        Key.Four, Key.NumPad4 -> "4"
+                        Key.Five, Key.NumPad5 -> "5"
+                        Key.Six, Key.NumPad6 -> "6"
+                        Key.Seven, Key.NumPad7 -> "7"
+                        Key.Eight, Key.NumPad8 -> "8"
+                        Key.Nine, Key.NumPad9 -> "9"
+                        else -> null
+                    }
+                    if (digit != null) {
+                        handleDigit(digit)
+                        true
+                    } else if (ev.key == Key.Backspace) {
+                        if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
+                        errorMsg = ""
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
@@ -262,6 +305,7 @@ fun ParentalPinOverlay(
                                         else -> handleDigit(key)
                                     }
                                 },
+                                focusRequester = if (key == "1") firstKeyFocus else null,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp),
@@ -306,10 +350,17 @@ fun CategoryLockManagerOverlay(
         MediaSection.SERIES -> state.content.seriesCategories
     }
 
+    val doneFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { doneFocus.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xE8040306))
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 controller.setShowCategoryLockManager(false)
             }
@@ -321,7 +372,7 @@ fun CategoryLockManagerOverlay(
                 .fillMaxSize(0.88f)
                 .background(GoldPalette.ObsidianGlassBrush, RoundedCornerShape(16.dp))
                 .border(1.5.dp, GoldPalette.GoldPrimary.copy(alpha = 0.78f), RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .focusGroup()
                 .padding(20.dp)
         ) {
             Row(
@@ -355,6 +406,7 @@ fun CategoryLockManagerOverlay(
                 }
                 GoldFocusableSurface(
                     onClick = { controller.setShowCategoryLockManager(false) },
+                    focusRequester = doneFocus,
                     shape = RoundedCornerShape(8.dp),
                     backgroundBrush = GoldPalette.GoldSelectedPillBrush
                 ) {

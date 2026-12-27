@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1053,6 +1054,7 @@ private fun MediaPosterGridCard(
                             .size(28.dp)
                             .clip(CircleShape)
                             .background(Color(0xC8090704))
+                            .focusProperties { canFocus = false }
                     ) {
                         when {
                             dlTask?.isCompleted == true -> {
@@ -1085,6 +1087,7 @@ private fun MediaPosterGridCard(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
+                        .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

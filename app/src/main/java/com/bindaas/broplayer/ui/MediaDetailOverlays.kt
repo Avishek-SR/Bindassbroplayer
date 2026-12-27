@@ -3,6 +3,7 @@ package com.bindaas.broplayer.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -153,12 +157,17 @@ fun VodHeroDetailOverlay(
     val isFav = state.favorites.any { it.key == "movie_${movie.id}" }
     val movieDl = state.downloads["movie_${movie.id}"]
     val resumeMs = state.resumeHistory.firstOrNull { it.key == "movie_${movie.id}" }?.positionMs ?: 0L
+    val primaryFocus = remember(movie.id) { FocusRequester() }
+    LaunchedEffect(movie.id) {
+        kotlinx.coroutines.delay(50L)
+        runCatching { primaryFocus.requestFocus() }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(GoldPalette.ObsidianBg)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .focusGroup()
     ) {
         if (posterUrl.isNotBlank() || backdropUrl.isNotBlank()) {
             AsyncImage(
@@ -201,6 +210,7 @@ fun VodHeroDetailOverlay(
                 primaryLabel = if (movieDl?.isCompleted == true) "Play Offline" else "Watch Now",
                 resumeMinutes = if (resumeMs > 10_000L) (resumeMs / 60_000L).toInt().coerceAtLeast(1) else 0,
                 dlTask = movieDl,
+                primaryFocusRequester = primaryFocus,
                 onBack = { controller.dismissDetails() },
                 onWatchNow = { controller.playMovie(movie, 0L) },
                 onResume = { controller.playMovie(movie, resumeMs) },
@@ -296,12 +306,17 @@ fun SeriesHeroDetailOverlay(
     }
     val firstEpisode = seasons.firstOrNull()?.episodes?.firstOrNull()
     val totalEpisodes = seasons.sumOf { it.episodes.size }
+    val primaryFocus = remember(series.id) { FocusRequester() }
+    LaunchedEffect(series.id) {
+        kotlinx.coroutines.delay(50L)
+        runCatching { primaryFocus.requestFocus() }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(GoldPalette.ObsidianBg)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .focusGroup()
     ) {
         if (posterUrl.isNotBlank() || backdropUrl.isNotBlank()) {
             AsyncImage(
@@ -345,6 +360,7 @@ fun SeriesHeroDetailOverlay(
                     resumeMinutes = 0,
                     dlTask = null,
                     secondaryDownloadAllCount = totalEpisodes,
+                    primaryFocusRequester = primaryFocus,
                     onBack = { controller.dismissDetails() },
                     onWatchNow = {
                         firstEpisode?.let { controller.playEpisode(series, it) }
@@ -701,6 +717,7 @@ private fun CinemaHeroHeader(
     resumeMinutes: Int,
     dlTask: DownloadTaskInfo?,
     secondaryDownloadAllCount: Int = 0,
+    primaryFocusRequester: FocusRequester? = null,
     onBack: () -> Unit,
     onWatchNow: () -> Unit,
     onResume: () -> Unit,
@@ -806,6 +823,7 @@ private fun CinemaHeroHeader(
                     ) {
                         GoldFocusableSurface(
                             onClick = onWatchNow,
+                            focusRequester = primaryFocusRequester,
                             shape = RoundedCornerShape(22.dp),
                             backgroundBrush = GoldPalette.GoldSelectedPillBrush
                         ) {
@@ -1165,12 +1183,17 @@ fun PersonRelatedContentOverlay(
     val movies = state.personRelatedMovies
     val seriesList = state.personRelatedSeries
     val totalMatches = movies.size + seriesList.size
+    val backFocus = remember(personName) { FocusRequester() }
+    LaunchedEffect(personName) {
+        kotlinx.coroutines.delay(50L)
+        runCatching { backFocus.requestFocus() }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(GoldPalette.ObsidianAmbientBrush)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .focusGroup()
             .padding(horizontal = 24.dp, vertical = 18.dp)
     ) {
         // Header Row
@@ -1185,6 +1208,7 @@ fun PersonRelatedContentOverlay(
             ) {
                 GoldFocusableSurface(
                     onClick = { controller.closePersonContent() },
+                    focusRequester = backFocus,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Row(

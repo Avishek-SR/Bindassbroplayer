@@ -3,6 +3,7 @@ package com.bindaas.broplayer.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +22,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +45,11 @@ fun AppUpdateOverlay(
     val isReadyForThisVersion = apkSt.isCompleted && apkSt.versionCode == info.versionCode
     val isDownloading = state.isDownloadingAppUpdate || (apkSt.isActive && apkSt.versionCode == info.versionCode)
     val pct = if (apkSt.isActive && apkSt.versionCode == info.versionCode) apkSt.progressPercent else state.appUpdateDownloadProgress
+    val actionFocus = remember(info.versionCode) { FocusRequester() }
+    LaunchedEffect(info.versionCode) {
+        kotlinx.coroutines.delay(40L)
+        runCatching { actionFocus.requestFocus() }
+    }
 
     Box(
         modifier = Modifier
@@ -54,6 +64,7 @@ fun AppUpdateOverlay(
                 .clip(RoundedCornerShape(18.dp))
                 .background(GoldPalette.GlassicoPanelBrush)
                 .border(BorderStroke(1.5.dp, GoldPalette.GoldBright), RoundedCornerShape(18.dp))
+                .focusGroup()
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -177,6 +188,7 @@ fun AppUpdateOverlay(
 
                 GoldFocusableSurface(
                     onClick = { controller.downloadAndInstallAppUpdate() },
+                    focusRequester = actionFocus,
                     enabled = !isDownloading || isReadyForThisVersion,
                     shape = RoundedCornerShape(9.dp),
                     backgroundBrush = GoldPalette.GoldSelectedPillBrush
