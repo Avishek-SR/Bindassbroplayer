@@ -9,7 +9,7 @@ public enum AppConstants {
     public static let apiBaseUrl = "https://broplayer.online/broplayer/api.php?route="
     public static let demoPlaylistUrl = "https://broplayer.online/broplayer/demo.m3u"
     public static let demoPlaylistId = "demo_playlist_builtin"
-    public static let defaultUserAgent = "OTTPlayer/4.0.2 (iOS 17; arm64; iPhone)"
+    public static let defaultUserAgent = "OTTPlayer/4.0.2 (Android 13; arm64-v8a; SM-G990B)"
     public static let categoryResume = "__resume__"
     public static let categoryAll = "__all__"
     public static let categoryFavorites = "__favorites__"

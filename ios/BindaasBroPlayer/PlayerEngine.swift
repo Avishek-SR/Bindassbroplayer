@@ -73,19 +73,18 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     nonisolated(unsafe) private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var timeControlObserver: NSKeyValueObservation?
-    private var keepUpObserver: NSKeyValueObservation?
     nonisolated(unsafe) private var endObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var stallObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var failedObserver: NSObjectProtocol?
     private var pipController: AVPictureInPictureController?
     private var onProgressTick: ((Int64, Int64) -> Void)?
     private var tickCount = 0
-    private var stallRecoveryTask: Task<Void, Never>?
+    private var startupWatchdogTask: Task<Void, Never>?
     private var userPaused = false
 
     override init() {
         super.init()
-        // Start fast like Android ExoPlayer instead of stalling for multiple HLS segments
-        player.automaticallyWaitsToMinimizeStalling = false
+        // Keep Apple's default stall handling so HLS streams buffer safely instead of hanging at 0 frames
+        player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
         installTimeObserver()
         observeTimeControlStatus()
@@ -98,8 +97,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)
         }
-        if let stallObs = stallObserver {
-            NotificationCenter.default.removeObserver(stallObs)
+        if let failObs = failedObserver {
+            NotificationCenter.default.removeObserver(failObs)
         }
     }
 
@@ -113,7 +112,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         isLive: Bool,
         startPositionMs: Int64 = 0,
         settings: AppSettings,
-        forceReload: Bool = false
+        forceReload: Bool = false,
+        isAutoFallbackAttempt: Bool = false
     ) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
@@ -124,16 +124,16 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
         if !forceReload && currentUrl == trimmed && player.currentItem != nil && player.error == nil && errorText.isEmpty {
             userPaused = false
-            player.playImmediately(atRate: 1.0)
+            player.play()
             return
         }
 
-        stallRecoveryTask?.cancel()
+        startupWatchdogTask?.cancel()
         userPaused = false
         self.isLive = isLive
         self.currentUrl = trimmed
         self.fallbackUrl = fallback
-        self.triedAutoFallback = false
+        self.triedAutoFallback = isAutoFallbackAttempt
         self.errorText = ""
         self.isBuffering = true
         self.audioTracks = []
@@ -145,51 +145,45 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if url.isFileURL {
             asset = AVURLAsset(url: url)
         } else {
-            // Use minimal ExoPlayer-matching headers (no Cache-Control: no-cache or random Device-ID)
             let headers = NetworkClient.buildStreamHeaders(settings: settings)
             asset = AVURLAsset(
                 url: url,
-                options: [
-                    "AVURLAssetHTTPHeaderFieldsKey": headers,
-                    AVURLAssetPreferPreciseDurationAndTimingKey: false
-                ]
+                options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
             )
         }
 
-        let item = AVPlayerItem(asset: asset, automaticallyLoadedAssetKeys: [])
+        let item = AVPlayerItem(asset: asset)
         item.preferredPeakBitRate = selectedQualityBitRate
         if isLive {
-            // Start on first decodable frame while buffering up to 10s ahead in background
-            item.preferredForwardBufferDuration = 10.0
-            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-            player.automaticallyWaitsToMinimizeStalling = false
-        } else {
-            item.preferredForwardBufferDuration = 20.0
-            player.automaticallyWaitsToMinimizeStalling = false
+            item.preferredForwardBufferDuration = 3.5
         }
 
+        player.automaticallyWaitsToMinimizeStalling = true
         observeItemStatus(item, startPositionMs: startPositionMs, settings: settings)
         player.replaceCurrentItem(with: item)
-        player.playImmediately(atRate: 1.0)
+        player.play()
+        startStartupWatchdog(for: item, settings: settings)
     }
 
     func togglePlayPause() {
         if player.timeControlStatus == .playing || player.rate > 0 {
             userPaused = true
+            startupWatchdogTask?.cancel()
             player.pause()
         } else {
             userPaused = false
-            player.playImmediately(atRate: 1.0)
+            player.play()
         }
     }
 
     func play() {
         userPaused = false
-        player.playImmediately(atRate: 1.0)
+        player.play()
     }
 
     func pause() {
         userPaused = true
+        startupWatchdogTask?.cancel()
         player.pause()
     }
 
@@ -212,15 +206,21 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         guard !fallbackUrl.isEmpty else { return }
         let old = currentUrl
         let next = fallbackUrl
-        triedAutoFallback = true
-        load(urlString: next, fallback: old, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: settings, forceReload: true)
+        load(urlString: next, fallback: old, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
     }
 
     func stopAndClear() {
-        stallRecoveryTask?.cancel()
+        startupWatchdogTask?.cancel()
         userPaused = false
-        keepUpObserver = nil
         statusObserver = nil
+        if let endObs = endObserver {
+            NotificationCenter.default.removeObserver(endObs)
+            endObserver = nil
+        }
+        if let failObs = failedObserver {
+            NotificationCenter.default.removeObserver(failObs)
+            failedObserver = nil
+        }
         player.pause()
         player.replaceCurrentItem(with: nil)
         currentUrl = ""
@@ -287,6 +287,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 switch pl.timeControlStatus {
                 case .playing:
+                    self.startupWatchdogTask?.cancel()
                     self.isPlaying = true
                     self.isBuffering = false
                     self.errorText = ""
@@ -308,22 +309,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             NotificationCenter.default.removeObserver(endObs)
             endObserver = nil
         }
-        if let stallObs = stallObserver {
-            NotificationCenter.default.removeObserver(stallObs)
-            stallObserver = nil
-        }
-        keepUpObserver = nil
-
-        keepUpObserver = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] itm, _ in
-            Task { @MainActor [weak self] in
-                guard let self = self, self.player.currentItem === itm else { return }
-                if itm.isPlaybackLikelyToKeepUp && self.errorText.isEmpty {
-                    self.isBuffering = false
-                    if !self.userPaused && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
-                        self.player.playImmediately(atRate: 1.0)
-                    }
-                }
-            }
+        if let failObs = failedObserver {
+            NotificationCenter.default.removeObserver(failObs)
+            failedObserver = nil
         }
 
         statusObserver = item.observe(\.status, options: [.new, .initial]) { [weak self] itm, _ in
@@ -349,10 +337,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                         await self.refreshTrackListsAsync(for: itm)
                     }
                 case .failed:
+                    self.startupWatchdogTask?.cancel()
                     if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
-                        self.triedAutoFallback = true
                         let nextUrl = self.fallbackUrl
-                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true)
+                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
                         return
                     }
                     self.isBuffering = false
@@ -369,20 +357,18 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
         }
 
-        stallObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemPlaybackStalled,
+        failedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
             object: item,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] note in
+            let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            let msg = err?.localizedDescription ?? "Playback failed"
             Task { @MainActor [weak self] in
                 guard let self = self, self.player.currentItem === item else { return }
-                self.isBuffering = true
-                self.stallRecoveryTask?.cancel()
-                self.stallRecoveryTask = Task {
-                    try? await Task.sleep(nanoseconds: 900_000_000)
-                    guard !Task.isCancelled, !self.userPaused, self.player.currentItem === item, self.errorText.isEmpty else { return }
-                    self.player.playImmediately(atRate: 1.0)
-                }
+                self.startupWatchdogTask?.cancel()
+                self.isBuffering = false
+                self.errorText = "Stream interrupted: \(msg)"
             }
         }
 
@@ -393,11 +379,43 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                self.startupWatchdogTask?.cancel()
                 if self.isLive {
                     self.errorText = "Stream ended by server"
                 } else {
                     self.isPlaying = false
                 }
+            }
+        }
+    }
+
+    private func startStartupWatchdog(for item: AVPlayerItem, settings: AppSettings) {
+        startupWatchdogTask?.cancel()
+        startupWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled,
+                  let self = self,
+                  self.player.currentItem === item,
+                  !self.userPaused,
+                  self.player.timeControlStatus != .playing,
+                  self.errorText.isEmpty else { return }
+
+            if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                let nextUrl = self.fallbackUrl
+                self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
+                return
+            }
+
+            self.isBuffering = false
+            let logEvent = item.errorLog()?.events.last
+            if let evt = logEvent {
+                let comment = evt.errorComment ?? "HTTP \(evt.errorStatusCode)"
+                self.errorText = "Stream timed out (\(evt.errorStatusCode)): \(comment)"
+            } else if !OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl) {
+                self.errorText = "This format (.ts/.mkv/.avi) needs VLC/Infuse or .m3u8 HLS on iOS."
+            } else {
+                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "no data"
+                self.errorText = "Stream timed out waiting to play (\(reason)). Try Retry, .ts/.m3u8, or VLC."
             }
         }
     }

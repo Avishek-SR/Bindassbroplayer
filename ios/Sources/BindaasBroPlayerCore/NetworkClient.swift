@@ -73,15 +73,16 @@ public enum NetworkClient {
         return headers
     }
 
-    /// Minimal streaming headers matching Android ExoPlayer (PlayerController.kt)
-    /// so IPTV panels & CDNs keep sessions warm and don't bypass cache or throttle.
+    /// Streaming headers matching Android ExoPlayer (PlayerController.kt) with exact Android OTTPlayer UA
+    /// so IPTV panels accept the session without cache-busting or random Device-ID headers.
     public static func buildStreamHeaders(settings: AppSettings) -> [String: String] {
-        var headers: [String: String] = [:]
-        let ua = settings.userAgent.nonEmptyOr("VLC/3.0.20 LibVLC/3.0.20")
-        headers["User-Agent"] = ua
+        var headers: [String: String] = ["Accept": "*/*"]
         if settings.useOttHeaders || settings.userAgent.hasPrefix("OTTPlayer") {
+            headers["User-Agent"] = "OTTPlayer/4.0.2 (Android 13; arm64-v8a; SM-G990B)"
             headers["X-Requested-With"] = "com.ottplayermobile"
             headers["Referer"] = "https://ottplayer.tv/"
+        } else {
+            headers["User-Agent"] = settings.userAgent.nonEmptyOr("VLC/3.0.20 LibVLC/3.0.20")
         }
         return headers
     }
