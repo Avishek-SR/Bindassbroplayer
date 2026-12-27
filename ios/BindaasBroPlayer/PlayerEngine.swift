@@ -1,0 +1,493 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import MediaPlayer
+import Combine
+
+struct TrackOption: Identifiable, Equatable {
+    let id: String
+    let displayTitle: String
+    let subtitle: String
+    let option: AVMediaSelectionOption
+    let isSelected: Bool
+}
+
+struct QualityOption: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let subtitle: String
+    let maxBitRate: Double // 0 = Auto
+}
+
+enum VideoAspectMode: Int, CaseIterable {
+    case fit = 0
+    case fill = 1
+    case zoom = 2
+
+    var label: String {
+        switch self {
+        case .fit: return "Fit"
+        case .fill: return "Fill"
+        case .zoom: return "Zoom"
+        }
+    }
+
+    var gravity: AVLayerVideoGravity {
+        switch self {
+        case .fit: return .resizeAspect
+        case .fill: return .resize
+        case .zoom: return .resizeAspectFill
+        }
+    }
+}
+
+/// Manages a native AVPlayer with custom IPTV HTTP headers, automatic `.ts` <-> `.m3u8`
+/// fallback, PiP coordination, audio/subtitle track selection, and bitrate capping.
+@MainActor
+final class AvPlayerEngine: NSObject, ObservableObject {
+    @Published private(set) var player = AVPlayer()
+    @Published var isBuffering: Bool = false
+    @Published var isPlaying: Bool = false
+    @Published var errorText: String = ""
+    @Published var positionMs: Int64 = 0
+    @Published var durationMs: Int64 = 0
+    @Published var currentUrl: String = ""
+    @Published var fallbackUrl: String = ""
+    @Published var isLive: Bool = true
+    @Published var audioTracks: [TrackOption] = []
+    @Published var subtitleTracks: [TrackOption] = []
+    @Published var selectedQualityBitRate: Double = 0
+    @Published var canStartPip: Bool = AVPictureInPictureController.isPictureInPictureSupported()
+    @Published var isInPip: Bool = false
+
+    let qualityPresets: [QualityOption] = [
+        QualityOption(id: "auto", label: "Auto (Adaptive Best)", subtitle: "Adapts automatically to your network", maxBitRate: 0),
+        QualityOption(id: "1080", label: "1080p Full HD Cap", subtitle: "Up to 8 Mbps", maxBitRate: 8_000_000),
+        QualityOption(id: "720", label: "720p HD Cap", subtitle: "Up to 4 Mbps", maxBitRate: 4_000_000),
+        QualityOption(id: "480", label: "480p Data Saver", subtitle: "Up to 1.8 Mbps", maxBitRate: 1_800_000),
+        QualityOption(id: "360", label: "360p Low Bandwidth", subtitle: "Up to 900 kbps", maxBitRate: 900_000)
+    ]
+
+    private var triedAutoFallback = false
+    private var timeObserver: Any?
+    private var statusObserver: NSKeyValueObservation?
+    private var timeControlObserver: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var pipController: AVPictureInPictureController?
+    private var onProgressTick: ((Int64, Int64) -> Void)?
+    private var tickCount = 0
+
+    override init() {
+        super.init()
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.allowsExternalPlayback = true
+        installTimeObserver()
+        observeTimeControlStatus()
+    }
+
+    deinit {
+        if let obs = timeObserver {
+            player.removeTimeObserver(obs)
+        }
+        if let endObs = endObserver {
+            NotificationCenter.default.removeObserver(endObs)
+        }
+    }
+
+    func setProgressCallback(_ cb: @escaping (Int64, Int64) -> Void) {
+        onProgressTick = cb
+    }
+
+    func load(
+        urlString: String,
+        fallback: String = "",
+        isLive: Bool,
+        startPositionMs: Int64 = 0,
+        settings: AppSettings,
+        forceReload: Bool = false
+    ) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
+            errorText = "Invalid stream URL"
+            isBuffering = false
+            return
+        }
+
+        if !forceReload && currentUrl == trimmed && player.currentItem != nil && player.error == nil && errorText.isEmpty {
+            player.play()
+            return
+        }
+
+        self.isLive = isLive
+        self.currentUrl = trimmed
+        self.fallbackUrl = fallback
+        self.triedAutoFallback = false
+        self.errorText = ""
+        self.isBuffering = true
+        self.audioTracks = []
+        self.subtitleTracks = []
+        self.positionMs = startPositionMs
+        self.durationMs = 0
+
+        let asset: AVURLAsset
+        if url.isFileURL {
+            asset = AVURLAsset(url: url)
+        } else {
+            let headers = NetworkClient.buildIptvHeaders(settings: settings)
+            asset = AVURLAsset(
+                url: url,
+                options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
+            )
+        }
+
+        let item = AVPlayerItem(asset: asset)
+        item.preferredPeakBitRate = selectedQualityBitRate
+        if isLive {
+            item.preferredForwardBufferDuration = 3.5
+        }
+
+        observeItemStatus(item, startPositionMs: startPositionMs, settings: settings)
+        player.replaceCurrentItem(with: item)
+        player.play()
+    }
+
+    func togglePlayPause() {
+        if player.timeControlStatus == .playing || player.rate > 0 {
+            player.pause()
+        } else {
+            player.play()
+        }
+    }
+
+    func play() {
+        player.play()
+    }
+
+    func pause() {
+        player.pause()
+    }
+
+    func seek(toMs targetMs: Int64) {
+        let clamped = max(0, targetMs)
+        let cm = CMTime(seconds: Double(clamped) / 1000.0, preferredTimescale: 600)
+        player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+        positionMs = clamped
+    }
+
+    func skip(byMs delta: Int64) {
+        seek(toMs: positionMs + delta)
+    }
+
+    func retry(settings: AppSettings) {
+        load(urlString: currentUrl, fallback: fallbackUrl, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: settings, forceReload: true)
+    }
+
+    func switchFormat(settings: AppSettings) {
+        guard !fallbackUrl.isEmpty else { return }
+        let old = currentUrl
+        let next = fallbackUrl
+        triedAutoFallback = true
+        load(urlString: next, fallback: old, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: settings, forceReload: true)
+    }
+
+    func stopAndClear() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        statusObserver = nil
+        currentUrl = ""
+        errorText = ""
+        isBuffering = false
+        isPlaying = false
+    }
+
+    func selectAudioTrack(_ option: AVMediaSelectionOption?) {
+        guard let item = player.currentItem,
+              let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
+        item.select(option, in: group)
+        refreshTrackLists(for: item)
+    }
+
+    func selectSubtitleTrack(_ option: AVMediaSelectionOption?) {
+        guard let item = player.currentItem,
+              let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
+        item.select(option, in: group)
+        refreshTrackLists(for: item)
+    }
+
+    func setQualityBitRate(_ bitRate: Double) {
+        selectedQualityBitRate = bitRate
+        player.currentItem?.preferredPeakBitRate = bitRate
+    }
+
+    func attachPipLayer(_ layer: AVPlayerLayer) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else {
+            canStartPip = false
+            return
+        }
+        if pipController?.playerLayer !== layer {
+            let pip = AVPictureInPictureController(playerLayer: layer)
+            pip?.delegate = self
+            pip?.canStartPictureInPictureAutomaticallyFromInline = true
+            pipController = pip
+            canStartPip = true
+        }
+    }
+
+    func startOrStopPip() {
+        guard let pip = pipController else { return }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else if pip.isPictureInPicturePossible {
+            pip.startPictureInPicture()
+        }
+    }
+
+    func setAutoPip(_ enabled: Bool) {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+    }
+
+    private func observeTimeControlStatus() {
+        timeControlObserver = player.observe(\.timeControlStatus, options: [.new, .initial]) { [weak self] pl, _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                switch pl.timeControlStatus {
+                case .playing:
+                    self.isPlaying = true
+                    self.isBuffering = false
+                    self.errorText = ""
+                case .waitingToPlayAtSpecifiedRate:
+                    self.isPlaying = false
+                    self.isBuffering = self.errorText.isEmpty && !self.currentUrl.isEmpty
+                case .paused:
+                    self.isPlaying = false
+                    self.isBuffering = false
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func observeItemStatus(_ item: AVPlayerItem, startPositionMs: Int64, settings: AppSettings) {
+        if let endObs = endObserver {
+            NotificationCenter.default.removeObserver(endObs)
+            endObserver = nil
+        }
+
+        statusObserver = item.observe(\.status, options: [.new, .initial]) { [weak self] itm, _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.player.currentItem === itm else { return }
+                switch itm.status {
+                case .readyToPlay:
+                    self.isBuffering = false
+                    self.errorText = ""
+                    let durSec = itm.duration.seconds
+                    if durSec.isFinite && durSec > 0 {
+                        self.durationMs = Int64(durSec * 1000)
+                    }
+                    if !self.isLive && startPositionMs > 5_000 {
+                        self.seek(toMs: startPositionMs)
+                    }
+                    self.applyDefaultTrackPreferences(for: itm, settings: settings)
+                    self.refreshTrackLists(for: itm)
+                case .failed:
+                    if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                        self.triedAutoFallback = true
+                        let nextUrl = self.fallbackUrl
+                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true)
+                        return
+                    }
+                    self.isBuffering = false
+                    let isUnsupported = !OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl)
+                    let baseMsg = itm.error?.localizedDescription ?? "Stream unreachable"
+                    self.errorText = isUnsupported
+                        ? "This format (.ts/.mkv/.avi) needs VLC/Infuse or .m3u8 HLS on iOS. (\(baseMsg))"
+                        : "Stream unreachable: \(baseMsg)"
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if self.isLive {
+                    self.errorText = "Stream ended by server"
+                } else {
+                    self.isPlaying = false
+                }
+            }
+        }
+    }
+
+    private func applyDefaultTrackPreferences(for item: AVPlayerItem, settings: AppSettings) {
+        if !settings.preferredLanguage.isEmpty,
+           let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
+            let matching = AVMediaSelectionGroup.mediaSelectionOptions(from: group.options, with: Locale(identifier: settings.preferredLanguage))
+            if let first = matching.first {
+                item.select(first, in: group)
+            }
+        }
+        if let subGroup = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
+            if settings.subtitlesEnabled {
+                if !settings.subtitleLanguage.isEmpty {
+                    let matching = AVMediaSelectionGroup.mediaSelectionOptions(from: subGroup.options, with: Locale(identifier: settings.subtitleLanguage))
+                    if let first = matching.first { item.select(first, in: subGroup) }
+                } else if let first = subGroup.options.first {
+                    item.select(first, in: subGroup)
+                }
+            } else {
+                item.select(nil, in: subGroup)
+            }
+        }
+    }
+
+    func refreshTrackLists(for item: AVPlayerItem? = nil) {
+        guard let itm = item ?? player.currentItem else {
+            audioTracks = []
+            subtitleTracks = []
+            return
+        }
+        if let audioGroup = itm.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
+            let selected = itm.currentMediaSelection.selectedMediaOption(in: audioGroup)
+            audioTracks = audioGroup.options.enumerated().map { idx, opt in
+                let lang = opt.extendedLanguageTag ?? opt.locale?.identifier ?? ""
+                return TrackOption(
+                    id: "a_\(idx)_\(opt.displayName)",
+                    displayTitle: opt.displayName,
+                    subtitle: lang.uppercased(),
+                    option: opt,
+                    isSelected: opt == selected
+                )
+            }
+        }
+        if let subGroup = itm.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
+            let selected = itm.currentMediaSelection.selectedMediaOption(in: subGroup)
+            subtitleTracks = subGroup.options.enumerated().map { idx, opt in
+                let lang = opt.extendedLanguageTag ?? opt.locale?.identifier ?? ""
+                return TrackOption(
+                    id: "s_\(idx)_\(opt.displayName)",
+                    displayTitle: opt.displayName,
+                    subtitle: lang.uppercased(),
+                    option: opt,
+                    isSelected: opt == selected
+                )
+            }
+        }
+    }
+
+    private func installTimeObserver() {
+        let interval = CMTime(seconds: 1.0, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let sec = time.seconds
+                if sec.isFinite && sec >= 0 {
+                    self.positionMs = Int64(sec * 1000)
+                }
+                if let durSec = self.player.currentItem?.duration.seconds, durSec.isFinite && durSec > 0 {
+                    self.durationMs = Int64(durSec * 1000)
+                }
+                self.tickCount += 1
+                if self.isPlaying && self.positionMs > 3_000 && self.tickCount % 15 == 0 {
+                    self.onProgressTick?(self.positionMs, self.durationMs)
+                }
+            }
+        }
+    }
+}
+
+extension AvPlayerEngine: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        Task { @MainActor in self.isInPip = true }
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        Task { @MainActor in self.isInPip = false }
+    }
+}
+
+/// UIKit-backed AVPlayerLayer surface enabling native PiP & smooth aspect mode switching.
+struct AvPlayerSurfaceView: UIViewRepresentable {
+    let player: AVPlayer
+    let aspectMode: VideoAspectMode
+    var onLayerReady: ((AVPlayerLayer) -> Void)?
+
+    func makeUIView(context: Context) -> PlayerContainerUIView {
+        let view = PlayerContainerUIView()
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = aspectMode.gravity
+        view.backgroundColor = .black
+        DispatchQueue.main.async {
+            onLayerReady?(view.playerLayer)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerContainerUIView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
+        uiView.playerLayer.videoGravity = aspectMode.gravity
+        DispatchQueue.main.async {
+            onLayerReady?(uiView.playerLayer)
+        }
+    }
+}
+
+final class PlayerContainerUIView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+/// Native AirPlay route picker button styled in Obsidian & Gold.
+struct AirPlayRouteButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = UIColor(red: 1.0, green: 0.91, blue: 0.62, alpha: 1.0)
+        picker.activeTintColor = UIColor(red: 0.85, green: 0.70, blue: 0.23, alpha: 1.0)
+        picker.prioritizesVideoDevices = true
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+/// Hidden MPVolumeView bridge for smooth right-side vertical swipe volume control on iOS.
+final class SystemVolumeController {
+    private let volumeView = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
+
+    init() {
+        volumeView.isHidden = true
+    }
+
+    var currentVolume: Float {
+        AVAudioSession.sharedInstance().outputVolume
+    }
+
+    func setVolume(_ value: Float) {
+        let clamped = max(0, min(1, value))
+        if let slider = volumeView.subviews.first(where: { $0 is UISlider }) as? UISlider {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+                slider.value = clamped
+            }
+        }
+    }
+
+    func installIfNeeded() {
+        guard let window = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) else { return }
+        if volumeView.superview == nil {
+            window.addSubview(volumeView)
+        }
+    }
+}

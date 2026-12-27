@@ -1,0 +1,90 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK info
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-path --sdk iphoneos
+          swift --version
+
+      - name: Run BindaasBroPlayerCore unit tests
+        run: swift test --package-path ios
+
+      - name: Build Release iphoneos app (unsigned)
+        run: |
+          mkdir -p ios/build
+          xcodebuild \
+            -project ios/BindaasBroPlayer.xcodeproj \
+            -scheme BindaasBroPlayer \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath ios/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          APP_PATH="ios/build/DerivedData/Build/Products/Release-iphoneos/BindaasBroPlayer.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: $APP_PATH not found"
+            exit 1
+          fi
+          IPA_NAME="Bindaas-Bro-Player-v3.5.2-unsigned.ipa"
+          rm -rf ios/build/Payload "$IPA_NAME"
+          mkdir -p ios/build/Payload
+          cp -R "$APP_PATH" ios/build/Payload/
+          (cd ios/build && zip -qry "$GITHUB_WORKSPACE/$IPA_NAME" Payload)
+          ls -lh "$GITHUB_WORKSPACE/$IPA_NAME"
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bindaas-Bro-Player-iOS-IPA
+          path: ${{ steps.package.outputs.ipa_name }}
+          retention-days: 90
+
+      - name: Publish IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v3.5.2
+          name: Bindaas Bro Player iOS v3.5.2 (Unsigned IPA)
+          body: |
+            Unsigned iOS IPA built automatically by GitHub Actions (`macos-15`, Xcode Release build).
+
+            ### How to install on iPhone / iPad
+            - Install via **Sideloadly**, **AltStore**, or **SideStore** using your Apple ID.
+            - For App Store distribution, archive and sign `ios/BindaasBroPlayer.xcodeproj` in Xcode with your Apple Developer Team.
+          files: ${{ steps.package.outputs.ipa_name }}
+          draft: false
+          prerelease: false
+          make_latest: "false"
+
+      - name: Write job summary
+        run: |
+          echo "## Bindaas Bro Player iOS IPA Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: \`${{ steps.package.outputs.ipa_name }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Download from the **Artifacts** section above or the **ios-v3.5.2** GitHub Release." >> "$GITHUB_STEP_SUMMARY"

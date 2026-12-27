@@ -23,3 +23,9 @@ Update the panel API endpoint in:
    ./gradlew assembleRelease
    ```
    Output APK: `app/build/outputs/apk/release/app-release.apk`
+
+## iOS Mobile Companion (`ios/`)
+A native SwiftUI + AVPlayer iPhone & iPad app lives in [`ios/`](ios/README.md), sharing the same obsidian-gold Glassico UI, `broplayer.online` backend API, Keychain-persisted MAC/Device Key identity, QR auto-login, parental controls, 7-day IST catchup, and background offline downloads.
+- Open `ios/BindaasBroPlayer.xcodeproj` in Xcode 15+ (requires full Xcode on macOS).
+- Run `ios/build_ipa.sh` to export an unsigned `.ipa` for Sideloadly / AltStore.
+- Pure-Foundation core logic lives in `ios/Sources/BindaasBroPlayerCore/` (`Package.swift`).
