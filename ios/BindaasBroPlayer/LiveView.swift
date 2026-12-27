@@ -638,7 +638,15 @@ struct LiveView: View {
             preferredUrl = ch.streamUrl
             fallbackUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
         }
-        engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: controller.settings)
-        controller.loadChannelEpg(ch)
+        // Avoid reloading if the channel or its alternate format is already playing
+        let alreadySame = engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)
+        if alreadySame && engine.errorText.isEmpty {
+            engine.play()
+        } else {
+            engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: controller.settings)
+        }
+        if controller.selectedLiveChannelId != ch.id {
+            controller.loadChannelEpg(ch)
+        }
     }
 }

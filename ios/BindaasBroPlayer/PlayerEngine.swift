@@ -73,14 +73,19 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     nonisolated(unsafe) private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var timeControlObserver: NSKeyValueObservation?
+    private var keepUpObserver: NSKeyValueObservation?
     nonisolated(unsafe) private var endObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var stallObserver: NSObjectProtocol?
     private var pipController: AVPictureInPictureController?
     private var onProgressTick: ((Int64, Int64) -> Void)?
     private var tickCount = 0
+    private var stallRecoveryTask: Task<Void, Never>?
+    private var userPaused = false
 
     override init() {
         super.init()
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Start fast like Android ExoPlayer instead of stalling for multiple HLS segments
+        player.automaticallyWaitsToMinimizeStalling = false
         player.allowsExternalPlayback = true
         installTimeObserver()
         observeTimeControlStatus()
@@ -92,6 +97,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)
+        }
+        if let stallObs = stallObserver {
+            NotificationCenter.default.removeObserver(stallObs)
         }
     }
 
@@ -115,10 +123,13 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
 
         if !forceReload && currentUrl == trimmed && player.currentItem != nil && player.error == nil && errorText.isEmpty {
-            player.play()
+            userPaused = false
+            player.playImmediately(atRate: 1.0)
             return
         }
 
+        stallRecoveryTask?.cancel()
+        userPaused = false
         self.isLive = isLive
         self.currentUrl = trimmed
         self.fallbackUrl = fallback
@@ -134,37 +145,51 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if url.isFileURL {
             asset = AVURLAsset(url: url)
         } else {
-            let headers = NetworkClient.buildIptvHeaders(settings: settings)
+            // Use minimal ExoPlayer-matching headers (no Cache-Control: no-cache or random Device-ID)
+            let headers = NetworkClient.buildStreamHeaders(settings: settings)
             asset = AVURLAsset(
                 url: url,
-                options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
+                options: [
+                    "AVURLAssetHTTPHeaderFieldsKey": headers,
+                    AVURLAssetPreferPreciseDurationAndTimingKey: false
+                ]
             )
         }
 
-        let item = AVPlayerItem(asset: asset)
+        let item = AVPlayerItem(asset: asset, automaticallyLoadedAssetKeys: [])
         item.preferredPeakBitRate = selectedQualityBitRate
         if isLive {
-            item.preferredForwardBufferDuration = 3.5
+            // Start on first decodable frame while buffering up to 10s ahead in background
+            item.preferredForwardBufferDuration = 10.0
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
+            player.automaticallyWaitsToMinimizeStalling = false
+        } else {
+            item.preferredForwardBufferDuration = 20.0
+            player.automaticallyWaitsToMinimizeStalling = false
         }
 
         observeItemStatus(item, startPositionMs: startPositionMs, settings: settings)
         player.replaceCurrentItem(with: item)
-        player.play()
+        player.playImmediately(atRate: 1.0)
     }
 
     func togglePlayPause() {
         if player.timeControlStatus == .playing || player.rate > 0 {
+            userPaused = true
             player.pause()
         } else {
-            player.play()
+            userPaused = false
+            player.playImmediately(atRate: 1.0)
         }
     }
 
     func play() {
-        player.play()
+        userPaused = false
+        player.playImmediately(atRate: 1.0)
     }
 
     func pause() {
+        userPaused = true
         player.pause()
     }
 
@@ -192,9 +217,12 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     }
 
     func stopAndClear() {
+        stallRecoveryTask?.cancel()
+        userPaused = false
+        keepUpObserver = nil
+        statusObserver = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
-        statusObserver = nil
         currentUrl = ""
         errorText = ""
         isBuffering = false
@@ -202,17 +230,23 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     }
 
     func selectAudioTrack(_ option: AVMediaSelectionOption?) {
-        guard let item = player.currentItem,
-              let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
-        item.select(option, in: group)
-        refreshTrackLists(for: item)
+        guard let item = player.currentItem else { return }
+        Task { @MainActor in
+            if let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
+                item.select(option, in: group)
+                await self.refreshTrackListsAsync(for: item)
+            }
+        }
     }
 
     func selectSubtitleTrack(_ option: AVMediaSelectionOption?) {
-        guard let item = player.currentItem,
-              let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
-        item.select(option, in: group)
-        refreshTrackLists(for: item)
+        guard let item = player.currentItem else { return }
+        Task { @MainActor in
+            if let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+                item.select(option, in: group)
+                await self.refreshTrackListsAsync(for: item)
+            }
+        }
     }
 
     func setQualityBitRate(_ bitRate: Double) {
@@ -274,6 +308,23 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             NotificationCenter.default.removeObserver(endObs)
             endObserver = nil
         }
+        if let stallObs = stallObserver {
+            NotificationCenter.default.removeObserver(stallObs)
+            stallObserver = nil
+        }
+        keepUpObserver = nil
+
+        keepUpObserver = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] itm, _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.player.currentItem === itm else { return }
+                if itm.isPlaybackLikelyToKeepUp && self.errorText.isEmpty {
+                    self.isBuffering = false
+                    if !self.userPaused && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                        self.player.playImmediately(atRate: 1.0)
+                    }
+                }
+            }
+        }
 
         statusObserver = item.observe(\.status, options: [.new, .initial]) { [weak self] itm, _ in
             Task { @MainActor [weak self] in
@@ -282,15 +333,21 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 case .readyToPlay:
                     self.isBuffering = false
                     self.errorText = ""
-                    let durSec = itm.duration.seconds
-                    if durSec.isFinite && durSec > 0 {
-                        self.durationMs = Int64(durSec * 1000)
+                    if !self.isLive {
+                        let durSec = itm.duration.seconds
+                        if durSec.isFinite && durSec > 0 {
+                            self.durationMs = Int64(durSec * 1000)
+                        }
+                        if startPositionMs > 5_000 {
+                            self.seek(toMs: startPositionMs)
+                        }
                     }
-                    if !self.isLive && startPositionMs > 5_000 {
-                        self.seek(toMs: startPositionMs)
+                    // Load audio/subtitle tracks asynchronously off the playback startup path
+                    Task { @MainActor [weak self] in
+                        guard let self = self, self.player.currentItem === itm else { return }
+                        await self.applyDefaultTrackPreferencesAsync(for: itm, settings: settings)
+                        await self.refreshTrackListsAsync(for: itm)
                     }
-                    self.applyDefaultTrackPreferences(for: itm, settings: settings)
-                    self.refreshTrackLists(for: itm)
                 case .failed:
                     if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
                         self.triedAutoFallback = true
@@ -312,6 +369,23 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
         }
 
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.player.currentItem === item else { return }
+                self.isBuffering = true
+                self.stallRecoveryTask?.cancel()
+                self.stallRecoveryTask = Task {
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    guard !Task.isCancelled, !self.userPaused, self.player.currentItem === item, self.errorText.isEmpty else { return }
+                    self.player.playImmediately(atRate: 1.0)
+                }
+            }
+        }
+
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
@@ -328,15 +402,15 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
     }
 
-    private func applyDefaultTrackPreferences(for item: AVPlayerItem, settings: AppSettings) {
+    private func applyDefaultTrackPreferencesAsync(for item: AVPlayerItem, settings: AppSettings) async {
         if !settings.preferredLanguage.isEmpty,
-           let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
+           let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
             let matching = AVMediaSelectionGroup.mediaSelectionOptions(from: group.options, with: Locale(identifier: settings.preferredLanguage))
             if let first = matching.first {
                 item.select(first, in: group)
             }
         }
-        if let subGroup = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
+        if let subGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
             if settings.subtitlesEnabled {
                 if !settings.subtitleLanguage.isEmpty {
                     let matching = AVMediaSelectionGroup.mediaSelectionOptions(from: subGroup.options, with: Locale(identifier: settings.subtitleLanguage))
@@ -356,7 +430,13 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             subtitleTracks = []
             return
         }
-        if let audioGroup = itm.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
+        Task { @MainActor in
+            await self.refreshTrackListsAsync(for: itm)
+        }
+    }
+
+    private func refreshTrackListsAsync(for itm: AVPlayerItem) async {
+        if let audioGroup = try? await itm.asset.loadMediaSelectionGroup(for: .audible) {
             let selected = itm.currentMediaSelection.selectedMediaOption(in: audioGroup)
             audioTracks = audioGroup.options.enumerated().map { idx, opt in
                 let lang = opt.extendedLanguageTag ?? opt.locale?.identifier ?? ""
@@ -369,7 +449,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 )
             }
         }
-        if let subGroup = itm.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
+        if let subGroup = try? await itm.asset.loadMediaSelectionGroup(for: .legible) {
             let selected = itm.currentMediaSelection.selectedMediaOption(in: subGroup)
             subtitleTracks = subGroup.options.enumerated().map { idx, opt in
                 let lang = opt.extendedLanguageTag ?? opt.locale?.identifier ?? ""
@@ -389,16 +469,21 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                let sec = time.seconds
-                if sec.isFinite && sec >= 0 {
-                    self.positionMs = Int64(sec * 1000)
-                }
-                if let durSec = self.player.currentItem?.duration.seconds, durSec.isFinite && durSec > 0 {
-                    self.durationMs = Int64(durSec * 1000)
-                }
-                self.tickCount += 1
-                if self.isPlaying && self.positionMs > 3_000 && self.tickCount % 15 == 0 {
-                    self.onProgressTick?(self.positionMs, self.durationMs)
+                // Avoid triggering full SwiftUI re-renders every second during Live TV
+                if !self.isLive {
+                    let sec = time.seconds
+                    if sec.isFinite && sec >= 0 {
+                        let nextPos = Int64(sec * 1000)
+                        if nextPos != self.positionMs { self.positionMs = nextPos }
+                    }
+                    if let durSec = self.player.currentItem?.duration.seconds, durSec.isFinite && durSec > 0 {
+                        let nextDur = Int64(durSec * 1000)
+                        if nextDur != self.durationMs { self.durationMs = nextDur }
+                    }
+                    self.tickCount += 1
+                    if self.isPlaying && self.positionMs > 3_000 && self.tickCount % 15 == 0 {
+                        self.onProgressTick?(self.positionMs, self.durationMs)
+                    }
                 }
             }
         }
@@ -435,10 +520,12 @@ struct AvPlayerSurfaceView: UIViewRepresentable {
     func updateUIView(_ uiView: PlayerContainerUIView, context: Context) {
         if uiView.playerLayer.player !== player {
             uiView.playerLayer.player = player
+            DispatchQueue.main.async {
+                onLayerReady?(uiView.playerLayer)
+            }
         }
-        uiView.playerLayer.videoGravity = aspectMode.gravity
-        DispatchQueue.main.async {
-            onLayerReady?(uiView.playerLayer)
+        if uiView.playerLayer.videoGravity != aspectMode.gravity {
+            uiView.playerLayer.videoGravity = aspectMode.gravity
         }
     }
 }
