@@ -18,47 +18,7 @@ struct SettingsView: View {
     @State private var activeSheet: SettingsSheetKind?
 
     var body: some View {
-        let s = controller.settings
-        let langLabel = languageOptions.first { $0.0 == s.preferredLanguage }?.1 ?? "Default"
-        let layoutLabel = ["Standard", "Compact", "Large"][min(2, max(0, s.layoutMode))]
-        let sortLabel = ["Default", "By Number", "A - Z", "Z - A"][min(3, max(0, s.liveChannelSort))]
-        let extLabel = ["Internal", "Ask/Internal", "VLC", "Infuse", "Outplayer"][min(4, max(0, s.externalPlayerMode))]
-        let autoLabel = ["Smart 24h", "Every Open", "Manual"][min(2, max(0, s.autoUpdateMode))]
-        let subScaleLabel = ["Small", "Normal", "Large"][min(2, max(0, s.subtitleTextScale))]
-        let devLabel = ["Auto", "iPad / Wide", "iPhone Mobile"][min(2, max(0, s.deviceType))]
-
-        let tiles: [SettingsTile] = [
-            SettingsTile(title: "Add Playlist", subtitle: "", icon: "plus.rectangle.on.folder") { controller.navigate(to: .playlists) },
-            SettingsTile(title: "Parental Control", subtitle: s.parentalEnabled ? "18+ Lock ON" : "Off", icon: "lock.shield") { controller.openParentalControlHub() },
-            SettingsTile(title: "Change Playlist", subtitle: "\(controller.playlists.count) saved", icon: "list.bullet.rectangle") { controller.navigate(to: .playlists) },
-            SettingsTile(title: "Change Language", subtitle: langLabel, icon: "globe") { activeSheet = .language },
-
-            SettingsTile(title: "Change Layout", subtitle: layoutLabel, icon: "square.grid.2x2") { activeSheet = .layout },
-            SettingsTile(title: "Hide Live Categories", subtitle: "\(s.hiddenLiveCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideLive },
-            SettingsTile(title: "Hide VOD Categories", subtitle: "\(s.hiddenVodCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideVod },
-            SettingsTile(title: "Hide Series Categories", subtitle: "\(s.hiddenSeriesCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideSeries },
-
-            SettingsTile(title: "Clear History Channels", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .live) },
-            SettingsTile(title: "Clear History Movies", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .movies) },
-            SettingsTile(title: "Clear History Series", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .series) },
-            SettingsTile(title: "Live Channel Sort", subtitle: sortLabel, icon: "arrow.up.arrow.down") { activeSheet = .liveSort },
-
-            SettingsTile(title: "Live Stream Format", subtitle: ".\(s.xtreamLiveFormat.uppercased())", icon: "tv") {
-                controller.updateSettings { $0.xtreamLiveFormat = $0.xtreamLiveFormat == "m3u8" ? "ts" : "m3u8" }
-            },
-            SettingsTile(title: "External Players", subtitle: extLabel, icon: "play.square.stack") { activeSheet = .externalPlayer },
-            SettingsTile(title: "Automatic", subtitle: autoLabel, icon: "arrow.triangle.2.circlepath") { activeSheet = .automatic },
-            SettingsTile(title: "Time Format", subtitle: s.use24HourTime ? "24 Hours" : "12 Hours", icon: "clock") {
-                controller.updateSettings { $0.use24HourTime.toggle() }
-            },
-
-            SettingsTile(title: "Subtitle Settings", subtitle: s.subtitlesEnabled ? "ON (\(subScaleLabel))" : "Off", icon: "captions.bubble") { activeSheet = .subtitles },
-            SettingsTile(title: "Device Layout", subtitle: devLabel, icon: "iphone.and.arrow.forward") { activeSheet = .deviceType },
-            SettingsTile(title: "Reload Playlist", subtitle: "Refresh channels", icon: "arrow.clockwise") { controller.reloadActivePlaylist() },
-            SettingsTile(title: "Check App Update", subtitle: "v\(AppConstants.versionName)", icon: "arrow.down.app") {
-                Task { await controller.checkForAppUpdate(manualCheck: true) }
-            }
-        ]
+        let tiles = buildTiles()
 
         ZStack {
             GoldPalette.obsidianAmbient.ignoresSafeArea()
@@ -141,6 +101,50 @@ struct SettingsView: View {
 
     private var languageOptions: [(String, String)] {
         [("", "System Default"), ("en", "English"), ("hi", "Hindi"), ("ta", "Tamil"), ("te", "Telugu"), ("ml", "Malayalam"), ("kn", "Kannada"), ("bn", "Bengali"), ("ar", "Arabic"), ("es", "Spanish"), ("fr", "French")]
+    }
+
+    private func buildTiles() -> [SettingsTile] {
+        let s = controller.settings
+        let langLabel = languageOptions.first { $0.0 == s.preferredLanguage }?.1 ?? "Default"
+        let layoutLabel = ["Standard", "Compact", "Large"][min(2, max(0, s.layoutMode))]
+        let sortLabel = ["Default", "By Number", "A - Z", "Z - A"][min(3, max(0, s.liveChannelSort))]
+        let extLabel = ["Internal", "Ask/Internal", "VLC", "Infuse", "Outplayer"][min(4, max(0, s.externalPlayerMode))]
+        let autoLabel = ["Smart 24h", "Every Open", "Manual"][min(2, max(0, s.autoUpdateMode))]
+        let subScaleLabel = ["Small", "Normal", "Large"][min(2, max(0, s.subtitleTextScale))]
+        let devLabel = ["Auto", "iPad / Wide", "iPhone Mobile"][min(2, max(0, s.deviceType))]
+
+        return [
+            SettingsTile(title: "Add Playlist", subtitle: "", icon: "plus.rectangle.on.folder") { controller.navigate(to: .playlists) },
+            SettingsTile(title: "Parental Control", subtitle: s.parentalEnabled ? "18+ Lock ON" : "Off", icon: "lock.shield") { controller.openParentalControlHub() },
+            SettingsTile(title: "Change Playlist", subtitle: "\(controller.playlists.count) saved", icon: "list.bullet.rectangle") { controller.navigate(to: .playlists) },
+            SettingsTile(title: "Change Language", subtitle: langLabel, icon: "globe") { activeSheet = .language },
+
+            SettingsTile(title: "Change Layout", subtitle: layoutLabel, icon: "square.grid.2x2") { activeSheet = .layout },
+            SettingsTile(title: "Hide Live Categories", subtitle: "\(s.hiddenLiveCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideLive },
+            SettingsTile(title: "Hide VOD Categories", subtitle: "\(s.hiddenVodCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideVod },
+            SettingsTile(title: "Hide Series Categories", subtitle: "\(s.hiddenSeriesCategoryIds.count) hidden", icon: "eye.slash") { activeSheet = .hideSeries },
+
+            SettingsTile(title: "Clear History Channels", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .live) },
+            SettingsTile(title: "Clear History Movies", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .movies) },
+            SettingsTile(title: "Clear History Series", subtitle: "", icon: "trash") { controller.clearWatchHistory(section: .series) },
+            SettingsTile(title: "Live Channel Sort", subtitle: sortLabel, icon: "arrow.up.arrow.down") { activeSheet = .liveSort },
+
+            SettingsTile(title: "Live Stream Format", subtitle: ".\(s.xtreamLiveFormat.uppercased())", icon: "tv") {
+                controller.updateSettings { $0.xtreamLiveFormat = $0.xtreamLiveFormat == "m3u8" ? "ts" : "m3u8" }
+            },
+            SettingsTile(title: "External Players", subtitle: extLabel, icon: "play.square.stack") { activeSheet = .externalPlayer },
+            SettingsTile(title: "Automatic", subtitle: autoLabel, icon: "arrow.triangle.2.circlepath") { activeSheet = .automatic },
+            SettingsTile(title: "Time Format", subtitle: s.use24HourTime ? "24 Hours" : "12 Hours", icon: "clock") {
+                controller.updateSettings { $0.use24HourTime.toggle() }
+            },
+
+            SettingsTile(title: "Subtitle Settings", subtitle: s.subtitlesEnabled ? "ON (\(subScaleLabel))" : "Off", icon: "captions.bubble") { activeSheet = .subtitles },
+            SettingsTile(title: "Device Layout", subtitle: devLabel, icon: "iphone.and.arrow.forward") { activeSheet = .deviceType },
+            SettingsTile(title: "Reload Playlist", subtitle: "Refresh channels", icon: "arrow.clockwise") { controller.reloadActivePlaylist() },
+            SettingsTile(title: "Check App Update", subtitle: "v\(AppConstants.versionName)", icon: "arrow.down.app") {
+                Task { await controller.checkForAppUpdate(manualCheck: true) }
+            }
+        ]
     }
 
     @ViewBuilder

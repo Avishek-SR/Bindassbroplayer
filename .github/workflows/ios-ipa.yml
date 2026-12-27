@@ -31,7 +31,9 @@ jobs:
         run: swift test --package-path ios
 
       - name: Build Release iphoneos app (unsigned)
+        id: xcodebuild
         run: |
+          set -o pipefail
           mkdir -p ios/build
           xcodebuild \
             -project ios/BindaasBroPlayer.xcodeproj \
@@ -42,7 +44,28 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            clean build
+            clean build 2>&1 | tee ios/build/xcodebuild.log
+
+      - name: Publish failure diagnostic log (only on failure)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Xcode Build Error Excerpt"
+            echo '```'
+            grep -nE "error:|BUILD FAILED|fatal error|Undefined symbol|Unable to|timed out|unable to type-check" ios/build/xcodebuild.log | head -n 80 || true
+            echo ""
+            echo "--- Tail ---"
+            tail -n 60 ios/build/xcodebuild.log || true
+            echo '```'
+          } > ios/build/error-summary.md
+          cat ios/build/error-summary.md >> "$GITHUB_STEP_SUMMARY"
+          gh release delete ios-build-log -y || true
+          gh release create ios-build-log ios/build/xcodebuild.log \
+            --prerelease \
+            --title "iOS Build Diagnostic Log" \
+            --notes-file ios/build/error-summary.md || true
 
       - name: Package unsigned IPA
         id: package
@@ -68,20 +91,14 @@ jobs:
           retention-days: 90
 
       - name: Publish IPA to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ios-v3.5.2
-          name: Bindaas Bro Player iOS v3.5.2 (Unsigned IPA)
-          body: |
-            Unsigned iOS IPA built automatically by GitHub Actions (`macos-15`, Xcode Release build).
-
-            ### How to install on iPhone / iPad
-            - Install via **Sideloadly**, **AltStore**, or **SideStore** using your Apple ID.
-            - For App Store distribution, archive and sign `ios/BindaasBroPlayer.xcodeproj` in Xcode with your Apple Developer Team.
-          files: ${{ steps.package.outputs.ipa_name }}
-          draft: false
-          prerelease: false
-          make_latest: "false"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ios-build-log -y || true
+          gh release delete ios-v3.5.2 -y || true
+          gh release create ios-v3.5.2 "${{ steps.package.outputs.ipa_name }}" \
+            --title "Bindaas Bro Player iOS v3.5.2 (Unsigned IPA)" \
+            --notes "Unsigned iOS IPA built automatically by GitHub Actions (macos-15, Xcode Release build). Install via Sideloadly, AltStore, or SideStore using your Apple ID."
 
       - name: Write job summary
         run: |
