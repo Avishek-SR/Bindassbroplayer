@@ -312,11 +312,11 @@ data class DeviceLicenseInfo(
     val trialStartedAtMs: Long = 0L,
     val expiresAtMs: Long = 0L,
     val expiresDisplay: String = "",
-    val portalUrl: String = "https://bindaas-panel.fun/broplayer/",
+    val portalUrl: String = "https://broplayer.online/broplayer/",
     val qrLoginUrl: String = "",
     val lastSyncedAtMs: Long = 0L,
     val demoRemoved: Boolean = false,
-    val demoPlaylistUrl: String = "https://bindaas-panel.fun/broplayer/demo.m3u"
+    val demoPlaylistUrl: String = "https://broplayer.online/broplayer/demo.m3u"
 ) {
     fun effectiveQrUrl(): String {
         if (qrLoginUrl.isNotBlank()) return qrLoginUrl
@@ -338,7 +338,7 @@ data class AppUpdateInfo(
 data class SupportContactInfo(
     val whatsappNumber: String = "916281606881",
     val telegramHandle: String = "@Bindaas_provider",
-    val supportEmail: String = "support@bindaas-panel.fun"
+    val supportEmail: String = "support@broplayer.online"
 )
 
 data class AppNotificationItem(

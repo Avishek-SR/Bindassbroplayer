@@ -25,7 +25,7 @@ data class PanelSyncResult(
 )
 
 object PanelApiClient {
-    private const val BASE_API = "https://bindaas-panel.fun/broplayer/api.php?route="
+    private const val BASE_API = "https://broplayer.online/broplayer/api.php?route="
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     suspend fun registerOrSyncDevice(
@@ -308,11 +308,11 @@ object PanelApiClient {
             trialStartedAtMs = parseUtcMillis(trialStr),
             expiresAtMs = parseUtcMillis(expiresStr),
             expiresDisplay = root.get("expires_display")?.asString.orEmpty(),
-            portalUrl = root.get("portal_url")?.asString ?: "https://bindaas-panel.fun/broplayer/",
+            portalUrl = root.get("portal_url")?.asString ?: "https://broplayer.online/broplayer/",
             qrLoginUrl = root.get("qr_login_url")?.asString.orEmpty(),
             lastSyncedAtMs = System.currentTimeMillis(),
             demoRemoved = root.get("demo_removed")?.asBoolean ?: false,
-            demoPlaylistUrl = root.get("demo_playlist_url")?.asString ?: "https://bindaas-panel.fun/broplayer/demo.m3u"
+            demoPlaylistUrl = root.get("demo_playlist_url")?.asString ?: "https://broplayer.online/broplayer/demo.m3u"
         )
     }
 

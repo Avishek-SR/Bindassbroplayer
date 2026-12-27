@@ -20,8 +20,8 @@ android {
         applicationId = "com.bindaas.broplayer"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
-        versionName = "3.4.0"
+        versionCode = 20
+        versionName = "3.4.1"
     }
 
     signingConfigs {
