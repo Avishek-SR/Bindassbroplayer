@@ -136,15 +136,8 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            AvPlayerSurfaceView(
-                player: engine.player,
-                aspectMode: aspectMode,
-                onLayerReady: { layer in
-                    engine.attachPipLayer(layer)
-                    engine.setAutoPip(controller.settings.pipAutoEnter)
-                }
-            )
-            .ignoresSafeArea()
+            AvPlayerSurfaceView(engine: engine, aspectMode: aspectMode)
+                .ignoresSafeArea()
 
             FullscreenPlayerHudOverlay(
                 title: activeReq.title,
@@ -616,7 +609,7 @@ struct FullscreenPlayerHudOverlay: View {
             } else {
                 ForEach(engine.audioTracks) { trk in
                     drawerRow(title: trk.displayTitle, subtitle: trk.subtitle, selected: trk.isSelected) {
-                        engine.selectAudioTrack(trk.option)
+                        engine.selectAudioTrack(trk)
                         showAudioDrawer = false
                     }
                 }
@@ -632,7 +625,7 @@ struct FullscreenPlayerHudOverlay: View {
             }
             ForEach(engine.subtitleTracks) { trk in
                 drawerRow(title: trk.displayTitle, subtitle: trk.subtitle, selected: trk.isSelected) {
-                    engine.selectSubtitleTrack(trk.option)
+                    engine.selectSubtitleTrack(trk)
                     showSubtitleDrawer = false
                 }
             }

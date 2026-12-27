@@ -12,3 +12,6 @@ keystore/
 *.keystore
 .DS_Store
 captures/
+ios/Pods/
+ios/BindaasBroPlayer.xcworkspace/
+ios/Podfile.lock

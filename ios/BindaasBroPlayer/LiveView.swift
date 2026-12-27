@@ -450,10 +450,7 @@ struct LiveView: View {
         ZStack(alignment: .bottomTrailing) {
             Color.black
             if activeChannel != nil {
-                AvPlayerSurfaceView(player: engine.player, aspectMode: .fit) { layer in
-                    engine.attachPipLayer(layer)
-                    engine.setAutoPip(controller.settings.pipAutoEnter)
-                }
+                AvPlayerSurfaceView(engine: engine, aspectMode: .fit)
                 .onTapGesture {
                     if let ch = activeChannel { controller.openLiveChannel(ch, queue: visibleChannels) }
                 }
@@ -505,9 +502,7 @@ struct LiveView: View {
         let qIdx = ch.flatMap { c in q.firstIndex(where: { $0.id == c.id }) } ?? 0
         return ZStack {
             Color.black.ignoresSafeArea()
-            AvPlayerSurfaceView(player: engine.player, aspectMode: aspectMode) { layer in
-                engine.attachPipLayer(layer)
-            }
+            AvPlayerSurfaceView(engine: engine, aspectMode: aspectMode)
             .ignoresSafeArea()
 
             FullscreenPlayerHudOverlay(
@@ -632,6 +627,9 @@ struct LiveView: View {
         let preferredUrl: String
         let fallbackUrl: String
         if controller.settings.xtreamLiveFormat == "m3u8" && ch.streamUrl.lowercased().hasSuffix(".ts") {
+            preferredUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
+            fallbackUrl = ch.streamUrl
+        } else if controller.settings.xtreamLiveFormat == "ts" && ch.streamUrl.lowercased().hasSuffix(".m3u8") {
             preferredUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
             fallbackUrl = ch.streamUrl
         } else {
