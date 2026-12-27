@@ -18,6 +18,9 @@ data class PanelSyncResult(
     val ok: Boolean,
     val license: DeviceLicenseInfo? = null,
     val cloudPlaylists: List<SavedPlaylist> = emptyList(),
+    val supportContact: SupportContactInfo? = null,
+    val notifications: List<AppNotificationItem> = emptyList(),
+    val unreadNotifications: Int = 0,
     val error: String = ""
 )
 
@@ -49,7 +52,24 @@ object PanelApiClient {
             }
             val license = parseLicenseFromJson(root, identity.hardwareFingerprint)
             val playlists = parsePlaylistsArray(root.getAsJsonArray("playlists"))
-            PanelSyncResult(ok = true, license = license, cloudPlaylists = playlists)
+            val contactObj = root.getAsJsonObject("support_contact")
+            val contact = if (contactObj != null) {
+                SupportContactInfo(
+                    whatsappNumber = contactObj.get("whatsapp_number")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+                    telegramHandle = contactObj.get("telegram_handle")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+                    supportEmail = contactObj.get("support_email")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                )
+            } else null
+            val notifs = parseNotificationsArray(root.getAsJsonArray("notifications"))
+            val unread = root.get("unread_notifications")?.asInt ?: notifs.count { !it.isRead }
+            PanelSyncResult(
+                ok = true,
+                license = license,
+                cloudPlaylists = playlists,
+                supportContact = contact,
+                notifications = notifs,
+                unreadNotifications = unread
+            )
         } catch (e: Exception) {
             PanelSyncResult(ok = false, error = e.message ?: "Network error")
         }
@@ -146,6 +166,47 @@ object PanelApiClient {
         } catch (_: Exception) {
             false
         }
+    }
+
+    suspend fun markNotificationRead(mac: String, deviceKey: String, notificationId: Long = 0L): Pair<List<AppNotificationItem>, Int>? =
+        withContext(Dispatchers.IO) {
+            try {
+                val bodyJson = JsonObject().apply {
+                    addProperty("mac_address", mac)
+                    addProperty("device_key", deviceKey)
+                    addProperty("notification_id", notificationId)
+                }
+                val (code, respText) = postJson("device/notifications/read", bodyJson)
+                if (code !in 200..299 || respText.isBlank()) return@withContext null
+                val root = JsonParser.parseString(respText).asJsonObject
+                if (root.get("ok")?.asBoolean != true) return@withContext null
+                val list = parseNotificationsArray(root.getAsJsonArray("notifications"))
+                val unread = root.get("unread_notifications")?.asInt ?: list.count { !it.isRead }
+                list to unread
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    private fun parseNotificationsArray(arr: JsonArray?): List<AppNotificationItem> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<AppNotificationItem>(arr.size())
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val obj = el.asJsonObject
+            out.add(
+                AppNotificationItem(
+                    id = obj.get("id")?.asLong ?: 0L,
+                    title = obj.get("title")?.asString.orEmpty(),
+                    message = obj.get("message")?.asString.orEmpty(),
+                    audience = obj.get("audience")?.asString ?: "ALL",
+                    senderName = obj.get("sender_name")?.asString ?: "Owner",
+                    createdAt = obj.get("created_at")?.asString.orEmpty(),
+                    isRead = obj.get("is_read")?.asBoolean ?: false
+                )
+            )
+        }
+        return out
     }
 
     suspend fun fetchLatestAppVersion(): AppUpdateInfo? = withContext(Dispatchers.IO) {

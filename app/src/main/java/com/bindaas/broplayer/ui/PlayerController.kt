@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.bindaas.broplayer.BuildConfig
+import com.bindaas.broplayer.data.AppNotificationItem
 import com.bindaas.broplayer.data.AppSettings
 import com.bindaas.broplayer.data.AppUpdateInfo
 import com.bindaas.broplayer.data.CustomOrderData
@@ -38,6 +39,7 @@ import com.bindaas.broplayer.data.SeriesRichDetail
 import com.bindaas.broplayer.data.SeriesSeasonGroup
 import com.bindaas.broplayer.data.SortOrder
 import com.bindaas.broplayer.data.StorageManager
+import com.bindaas.broplayer.data.SupportContactInfo
 import com.bindaas.broplayer.data.VideoDownloadManager
 import com.bindaas.broplayer.data.VodMovie
 import com.bindaas.broplayer.data.VodRichDetail
@@ -131,7 +133,12 @@ data class BindaasUiState(
     val availableAppUpdate: AppUpdateInfo? = null,
     val showAppUpdateDialog: Boolean = false,
     val isDownloadingAppUpdate: Boolean = false,
-    val appUpdateDownloadProgress: Int = 0
+    val appUpdateDownloadProgress: Int = 0,
+    val supportContact: SupportContactInfo = SupportContactInfo(),
+    val notifications: List<AppNotificationItem> = emptyList(),
+    val unreadNotificationsCount: Int = 0,
+    val showNotificationsDialog: Boolean = false,
+    val showContactDialog: Boolean = false
 )
 
 const val CATEGORY_RESUME = "__resume__"
@@ -382,6 +389,46 @@ class PlayerController(context: Context) {
         _state.update { it.copy(showTrialExpiredGate = false) }
     }
 
+    fun setShowNotificationsDialog(show: Boolean) {
+        _state.update { it.copy(showNotificationsDialog = show, showContactDialog = if (show) false else it.showContactDialog) }
+    }
+
+    fun setShowContactDialog(show: Boolean) {
+        _state.update { it.copy(showContactDialog = show, showNotificationsDialog = if (show) false else it.showNotificationsDialog) }
+    }
+
+    fun markNotificationRead(notificationId: Long) {
+        val lic = _state.value.deviceLicense
+        _state.update { cur ->
+            val updated = cur.notifications.map { if (it.id == notificationId) it.copy(isRead = true) else it }
+            cur.copy(notifications = updated, unreadNotificationsCount = updated.count { !it.isRead })
+        }
+        if (lic.macAddress.isNotBlank() && lic.deviceKey.isNotBlank()) {
+            scope.launch {
+                val synced = PanelApiClient.markNotificationRead(lic.macAddress, lic.deviceKey, notificationId)
+                if (synced != null) {
+                    _state.update { it.copy(notifications = synced.first, unreadNotificationsCount = synced.second) }
+                }
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val lic = _state.value.deviceLicense
+        _state.update { cur ->
+            val updated = cur.notifications.map { it.copy(isRead = true) }
+            cur.copy(notifications = updated, unreadNotificationsCount = 0)
+        }
+        if (lic.macAddress.isNotBlank() && lic.deviceKey.isNotBlank()) {
+            scope.launch {
+                val synced = PanelApiClient.markNotificationRead(lic.macAddress, lic.deviceKey, 0L)
+                if (synced != null) {
+                    _state.update { it.copy(notifications = synced.first, unreadNotificationsCount = synced.second) }
+                }
+            }
+        }
+    }
+
     fun checkForAppUpdate(manualCheck: Boolean) {
         scope.launch {
             if (manualCheck) {
@@ -502,10 +549,20 @@ class PlayerController(context: Context) {
             }
 
             _state.update { cur ->
+                val resolvedContact = result.supportContact?.let { c ->
+                    SupportContactInfo(
+                        whatsappNumber = c.whatsappNumber.ifBlank { cur.supportContact.whatsappNumber },
+                        telegramHandle = c.telegramHandle.ifBlank { cur.supportContact.telegramHandle },
+                        supportEmail = c.supportEmail.ifBlank { cur.supportContact.supportEmail }
+                    )
+                } ?: cur.supportContact
                 cur.copy(
                     deviceLicense = freshLicense,
                     playlists = merged,
                     activePlaylist = updatedActive,
+                    supportContact = resolvedContact,
+                    notifications = result.notifications,
+                    unreadNotificationsCount = result.unreadNotifications,
                     isCloudSyncing = false,
                     showTrialExpiredGate = !freshLicense.isAllowed && cur.currentScreen !is AppScreen.Playlists && cur.currentScreen !is AppScreen.Account,
                     statusBanner = if (showToast) "Synced • ${freshLicense.statusLabel} • ${merged.size} playlists" else cur.statusBanner

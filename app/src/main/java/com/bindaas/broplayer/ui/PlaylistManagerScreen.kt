@@ -17,9 +17,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,8 +31,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +105,7 @@ fun PlaylistManagerScreen(
     var editingPlaylistId by remember { mutableStateOf("") }
     var editingCloudId by remember { mutableStateOf(0L) }
     var editingOriginalName by remember { mutableStateOf("") }
+    var selectedPlaylistForMenu by remember { mutableStateOf<SavedPlaylist?>(null) }
 
     fun clearEditState() {
         editingPlaylistId = ""
@@ -423,23 +427,23 @@ fun PlaylistManagerScreen(
                                         }
                                     }
                                 } else {
-                                    LazyColumn(
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Adaptive(minSize = 148.dp),
                                         modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        contentPadding = PaddingValues(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         items(
                                             items = state.playlists,
                                             key = { it.id },
-                                            contentType = { "playlist_card" }
+                                            contentType = { "playlist_avatar" }
                                         ) { pl ->
                                             val isActive = state.activePlaylist?.id == pl.id
-                                            GlassicoPlaylistCard(
+                                            GlassicoRoundPlaylistAvatar(
                                                 playlist = pl,
                                                 isActive = isActive,
-                                                onSelect = { controller.selectAndLoadPlaylist(pl) },
-                                                onEdit = { startEditingPlaylist(pl) },
-                                                onRetest = { controller.retestPlaylist(pl) },
-                                                onDelete = { controller.deletePlaylist(pl) }
+                                                onClick = { selectedPlaylistForMenu = pl }
                                             )
                                         }
                                     }
@@ -729,6 +733,125 @@ fun PlaylistManagerScreen(
                 }
             }
         }
+
+        // POPUP ACTION MENU WHEN CLICKING A ROUND PLAYLIST PROFILE
+        val modalPl = selectedPlaylistForMenu
+        if (modalPl != null) {
+            val modalIsActive = state.activePlaylist?.id == modalPl.id
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC050407))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { selectedPlaylistForMenu = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.56f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(GoldPalette.GlassicoPanelBrush)
+                        .border(BorderStroke(1.5.dp, GoldPalette.GoldBright), RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PlaylistMonogramCircle(
+                        playlist = modalPl,
+                        isActive = modalIsActive,
+                        diameter = 74.dp
+                    )
+                    Text(
+                        text = modalPl.name,
+                        color = GoldPalette.GoldBright,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Expires: ${modalPl.formattedExpiry()}",
+                        color = GoldPalette.TextMuted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GoldFocusableSurface(
+                            onClick = {
+                                selectedPlaylistForMenu = null
+                                controller.selectAndLoadPlaylist(modalPl)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            backgroundBrush = GoldPalette.GoldSelectedPillBrush
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = GoldPalette.TextOnGold, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Connect", color = GoldPalette.TextOnGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (!modalPl.isDemo) {
+                            GoldFocusableSurface(
+                                onClick = {
+                                    selectedPlaylistForMenu = null
+                                    startEditingPlaylist(modalPl)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                backgroundBrush = GoldPalette.GlassicoFocusCardBrush
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Edit, null, tint = GoldPalette.GoldBright, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Edit", color = GoldPalette.GoldBright, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        GoldFocusableSurface(
+                            onClick = {
+                                selectedPlaylistForMenu = null
+                                controller.deletePlaylist(modalPl)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            backgroundBrush = Brush.linearGradient(listOf(Color(0xFF3A1219), Color(0xFF21090E)))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, null, tint = GoldPalette.ErrorRose, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Delete", color = GoldPalette.ErrorRose, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -765,6 +888,130 @@ private fun DeviceCredentialTile(
                 contentDescription = "Copy $label",
                 tint = GoldPalette.GoldBright,
                 modifier = Modifier.padding(6.dp).size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistMonogramCircle(
+    playlist: SavedPlaylist,
+    isActive: Boolean,
+    diameter: androidx.compose.ui.unit.Dp
+) {
+    val statusColor = when {
+        playlist.isDemo -> GoldPalette.GoldHighlight
+        playlist.status.contains("Expired", true) -> GoldPalette.AmberWarn
+        !playlist.isWorking -> GoldPalette.ErrorRose
+        else -> GoldPalette.LiveGreen
+    }
+    val words = playlist.name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    val initials = when {
+        words.size >= 2 -> "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+        words.size == 1 && words[0].length >= 2 -> words[0].take(2).uppercase()
+        words.size == 1 -> words[0].take(1).uppercase()
+        else -> "PL"
+    }
+    Box(
+        modifier = Modifier.size(diameter + 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(diameter)
+                .clip(CircleShape)
+                .background(
+                    if (isActive) {
+                        Brush.radialGradient(listOf(Color(0xFF53390E), Color(0xFF231807), Color(0xFF0E0A05)))
+                    } else {
+                        Brush.radialGradient(listOf(Color(0xFF2E2210), Color(0xFF151008), Color(0xFF0A0805)))
+                    }
+                )
+                .border(
+                    BorderStroke(
+                        width = if (isActive) 2.5.dp else 1.4.dp,
+                        brush = if (isActive) GoldPalette.GoldMetallicBrush else GoldPalette.GlassicoBorderBrush
+                    ),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (playlist.isDemo) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = GoldPalette.GoldBright, modifier = Modifier.size(30.dp))
+            } else {
+                Text(
+                    text = initials,
+                    color = GoldPalette.GoldBright,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(13.dp)
+                .background(statusColor, CircleShape)
+                .border(1.5.dp, Color(0xFF080604), CircleShape)
+        )
+        if (playlist.isProtected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(20.dp)
+                    .background(Color(0xEE181208), CircleShape)
+                    .border(1.dp, GoldPalette.AmberWarn, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Lock, "PIN Protected", tint = GoldPalette.AmberWarn, modifier = Modifier.size(11.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassicoRoundPlaylistAvatar(
+    playlist: SavedPlaylist,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    GoldFocusableSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        backgroundBrush = if (isActive) GoldPalette.GlassicoFocusCardBrush else GoldPalette.GlassicoCardBrush,
+        focusedBackgroundBrush = GoldPalette.GlassicoFocusCardBrush
+    ) { focused ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            PlaylistMonogramCircle(
+                playlist = playlist,
+                isActive = isActive || focused,
+                diameter = 82.dp
+            )
+            Text(
+                text = playlist.name,
+                color = if (isActive || focused) GoldPalette.GoldBright else GoldPalette.TextGoldLight,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = if (playlist.isDemo) "Demo • 7d Trial" else "Exp: ${playlist.formattedExpiry()}",
+                color = if (playlist.status.contains("Expired", true)) GoldPalette.ErrorRose else GoldPalette.TextMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
         }
     }

@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,6 +43,8 @@ fun HomeScreen(
     state: BindaasUiState,
     onOpenSection: (MediaSection) -> Unit,
     onOpenCatchup: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenContact: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -72,34 +77,79 @@ fun HomeScreen(
             .padding(horizontal = 32.dp, vertical = 20.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Clean Top Header: Small Catchup Pill on Left + Playlist Expiry on Right
+            // Clean Top Header: Catchup + Notifications + Contact on Left + Playlist Expiry on Right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GoldFocusableSurface(
-                    onClick = onOpenCatchup,
-                    shape = RoundedCornerShape(18.dp),
-                    backgroundBrush = GoldPalette.GoldTileBrush
-                ) { focused ->
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = "Catchup",
-                            tint = if (focused) GoldPalette.GoldBright else GoldPalette.GoldPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Catchup",
-                            color = if (focused) GoldPalette.GoldBright else GoldPalette.TextGoldLight,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GoldFocusableSurface(
+                        onClick = onOpenCatchup,
+                        shape = RoundedCornerShape(18.dp),
+                        backgroundBrush = GoldPalette.GoldTileBrush
+                    ) { focused ->
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = "Catchup",
+                                tint = if (focused) GoldPalette.GoldBright else GoldPalette.GoldPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Catchup",
+                                color = if (focused) GoldPalette.GoldBright else GoldPalette.TextGoldLight,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    // Notification Bell beside Catchup
+                    GoldFocusableSurface(
+                        onClick = onOpenNotifications,
+                        shape = CircleShape,
+                        backgroundBrush = GoldPalette.GoldTileBrush
+                    ) { focused ->
+                        Box(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notifications,
+                                contentDescription = "Notifications",
+                                tint = if (focused || state.unreadNotificationsCount > 0) GoldPalette.GoldBright else GoldPalette.GoldPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            if (state.unreadNotificationsCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .background(GoldPalette.ErrorRose, CircleShape)
+                                )
+                            }
+                        }
+                    }
+
+                    // Contact / Support Icon beside Notification Bell
+                    GoldFocusableSurface(
+                        onClick = onOpenContact,
+                        shape = CircleShape,
+                        backgroundBrush = GoldPalette.GoldTileBrush
+                    ) { focused ->
+                        Box(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.SupportAgent,
+                                contentDescription = "Contact Support",
+                                tint = if (focused) GoldPalette.GoldBright else GoldPalette.GoldPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
 
@@ -302,7 +352,7 @@ fun HomeScreen(
                 }
 
                 Text(
-                    text = "v3.3.0",
+                    text = "v3.4.0",
                     color = GoldPalette.GoldPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium

@@ -61,10 +61,12 @@ import com.bindaas.broplayer.ui.AppUpdateOverlay
 import com.bindaas.broplayer.ui.BrowserScreen
 import com.bindaas.broplayer.ui.CatchupScreen
 import com.bindaas.broplayer.ui.CategoryLockManagerOverlay
+import com.bindaas.broplayer.ui.ContactSupportOverlay
 import com.bindaas.broplayer.ui.DownloadsModalOverlay
 import com.bindaas.broplayer.ui.GoldPalette
 import com.bindaas.broplayer.ui.HomeScreen
 import com.bindaas.broplayer.ui.LiveScreen
+import com.bindaas.broplayer.ui.NotificationsOverlay
 import com.bindaas.broplayer.ui.ParentalPinOverlay
 import com.bindaas.broplayer.ui.PersonRelatedContentOverlay
 import com.bindaas.broplayer.ui.PipCommand
@@ -238,10 +240,14 @@ class MainActivity : ComponentActivity() {
                     state.showParentalHub ||
                     state.showTrialExpiredGate ||
                     state.showAppUpdateDialog ||
+                    state.showNotificationsDialog ||
+                    state.showContactDialog ||
                     state.parentalModalMode != null
             ) {
                 when {
                     state.showAppUpdateDialog -> controller.dismissAppUpdateDialog()
+                    state.showNotificationsDialog -> controller.setShowNotificationsDialog(false)
+                    state.showContactDialog -> controller.setShowContactDialog(false)
                     state.showTrialExpiredGate -> controller.dismissTrialExpiredGate()
                     state.parentalModalMode != null -> controller.dismissParentalModal()
                     state.showCategoryLockManager -> controller.setShowCategoryLockManager(false)
@@ -285,6 +291,8 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onOpenSection = { sec -> controller.navigateTo(AppScreen.Browser(sec)) },
                             onOpenCatchup = { controller.navigateTo(AppScreen.Catchup) },
+                            onOpenNotifications = { controller.setShowNotificationsDialog(true) },
+                            onOpenContact = { controller.setShowContactDialog(true) },
                             onOpenAccount = { controller.navigateTo(AppScreen.Account) },
                             onOpenPlaylists = { controller.navigateTo(AppScreen.Playlists) },
                             onOpenDownloads = { controller.setShowDownloads(true) },
@@ -425,6 +433,22 @@ class MainActivity : ComponentActivity() {
                         exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.97f, animationSpec = tween(150))
                     ) {
                         AppUpdateOverlay(state = state, controller = controller)
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.showNotificationsDialog,
+                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.97f, animationSpec = tween(150))
+                    ) {
+                        NotificationsOverlay(state = state, controller = controller)
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.showContactDialog,
+                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200)),
+                        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.97f, animationSpec = tween(150))
+                    ) {
+                        ContactSupportOverlay(state = state, controller = controller)
                     }
 
                     AnimatedVisibility(

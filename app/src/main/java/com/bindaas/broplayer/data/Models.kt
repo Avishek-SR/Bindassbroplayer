@@ -334,3 +334,19 @@ data class AppUpdateInfo(
     val releaseNotes: String = "",
     val forceUpdate: Boolean = false
 )
+
+data class SupportContactInfo(
+    val whatsappNumber: String = "916281606881",
+    val telegramHandle: String = "@Bindaas_provider",
+    val supportEmail: String = "support@bindaas-panel.fun"
+)
+
+data class AppNotificationItem(
+    val id: Long = 0L,
+    val title: String = "",
+    val message: String = "",
+    val audience: String = "ALL",
+    val senderName: String = "Owner",
+    val createdAt: String = "",
+    val isRead: Boolean = false
+)
