@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Exact 1:1 landscape replica of Android AccountScreen
 struct AccountView: View {
     @EnvironmentObject private var controller: PlayerController
 
@@ -10,23 +11,24 @@ struct AccountView: View {
         ZStack {
             GoldPalette.obsidianAmbient.ignoresSafeArea()
             VStack(spacing: 14) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button { controller.navigate(to: .home) } label: {
-                        Label("Home", systemImage: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(GoldPalette.goldBright)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .goldCard(cornerRadius: 8)
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold))
+                            Text("Home").font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundColor(GoldPalette.goldBright)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .goldCard(cornerRadius: 8)
                     }
                     Text("Account & Playlist Status")
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(GoldPalette.goldBright)
                         .lineLimit(1)
                     Spacer()
+                    BindaasBrandLogo(compact: true)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
 
                 ScrollView {
                     VStack(spacing: 10) {
@@ -39,7 +41,7 @@ struct AccountView: View {
 
                         if let pl = pl {
                             infoRow("Active Playlist", pl.name, highlight: true)
-                            infoRow("App Edition", "Bindaas Bro Player • iOS Gold", highlight: true)
+                            infoRow("App Edition", "Bindaas Bro Player • Free Gold", highlight: true)
                             infoRow("Source Type", pl.type.rawValue)
                             infoRow("Status", pl.status)
                             infoRow("Expires", pl.formattedExpiry())
@@ -53,58 +55,59 @@ struct AccountView: View {
                             Text("No Active Playlist")
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(GoldPalette.goldBright)
-                                .padding(.top, 8)
-                            Text("Add or pick a saved M3U / Xtream playlist, or scan the QR code in Change Playlist.")
+                                .padding(.top, 6)
+                            Text("Add or pick any saved M3U / Xtream playlist, or scan the QR code in Change Playlist.")
                                 .font(.system(size: 13))
                                 .foregroundColor(GoldPalette.textMuted)
                                 .multilineTextAlignment(.center)
                         }
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                if let exportUrl = pl?.effectiveExportUrl(), !exportUrl.isEmpty {
-                                    Button {
-                                        controller.copyToClipboard(label: "M3U URL", value: exportUrl)
-                                    } label: {
-                                        Label("Copy M3U URL", systemImage: "doc.on.doc")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(GoldPalette.textOnGold)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 10)
-                                            .background(GoldPalette.goldSelectedPill)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    }
-                                }
+                        HStack(spacing: 12) {
+                            if let exportUrl = pl?.effectiveExportUrl(), !exportUrl.isEmpty {
                                 Button {
-                                    controller.openExternalUrl(lic.effectiveQrUrl())
+                                    controller.copyToClipboard(label: "M3U URL", value: exportUrl)
                                 } label: {
-                                    Text("Open Cloud Portal")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(GoldPalette.goldBright)
+                                    Label("Copy M3U URL", systemImage: "doc.on.doc")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(GoldPalette.textOnGold)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 10)
-                                        .goldCard(cornerRadius: 8)
+                                        .background(GoldPalette.goldSelectedPill)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
-                                Button {
-                                    controller.navigate(to: .playlists)
-                                } label: {
-                                    Text("Manage / QR Studio")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(GoldPalette.goldBright)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .goldCard(cornerRadius: 8)
-                                }
+                            }
+                            Button {
+                                controller.openExternalUrl(lic.effectiveQrUrl())
+                            } label: {
+                                Text("Open Cloud Portal")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(GoldPalette.goldBright)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .goldCard(cornerRadius: 8)
+                            }
+                            Button {
+                                controller.navigate(to: .playlists)
+                            } label: {
+                                Text("Manage / QR Studio")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(GoldPalette.goldBright)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .goldCard(cornerRadius: 8)
                             }
                         }
                         .padding(.top, 6)
                     }
-                    .padding(18)
-                    .goldCard(cornerRadius: 14, background: GoldPalette.obsidianPanel, borderColor: GoldPalette.goldPrimary.opacity(0.6))
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
+                    .padding(20)
+                    .frame(maxWidth: 720)
+                    .goldCard(cornerRadius: 14, background: GoldPalette.obsidianPanel, borderColor: GoldPalette.goldPrimary.opacity(0.65), borderWidth: 1.5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 20)
                 }
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
         }
     }
 
@@ -120,7 +123,7 @@ struct AccountView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .padding(.horizontal, 13)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Color(hex: 0x0E0B07))
         .clipShape(RoundedRectangle(cornerRadius: 8))

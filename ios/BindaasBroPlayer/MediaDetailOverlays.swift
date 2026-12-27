@@ -435,105 +435,127 @@ private struct HeroDetailHeader: View {
     let onDirectorTap: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Button(action: onBack) {
-                    Label("Back", systemImage: "chevron.left")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(GoldPalette.goldBright)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .goldCard(cornerRadius: 10)
-                }
-                Spacer()
-                if isLoading { ProgressView().tint(GoldPalette.goldBright) }
+        let backdropHeight: CGFloat = 172
+        let posterW: CGFloat = 122
+        let posterH: CGFloat = 182
+        let posterStart: CGFloat = 68
+        let rightStart = posterStart + posterW + 16
+
+        ZStack(alignment: .topLeading) {
+            // Top Cinematic Backdrop Banner
+            ZStack {
+                Color(hex: 0x130E16)
+                CachedAsyncImage(urlString: posterUrl, contentMode: .fill) { Color.clear }
+                    .opacity(0.55)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.35), Color.black.opacity(0.15), Color(hex: 0x110D14, alpha: 0.94)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
+            .frame(height: backdropHeight)
+            .clipped()
 
-            HStack(alignment: .top, spacing: 14) {
-                CachedAsyncImage(urlString: posterUrl) {
-                    ZStack { GoldPalette.goldTile; BindaasMonogramIcon(size: 36) }
-                }
-                .frame(width: 116, height: 170)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(GoldPalette.goldPrimary.opacity(0.6), lineWidth: 1.2))
+            // Top-left Back Circle clear of Poster
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(GoldPalette.goldBright)
+                    .padding(11)
+                    .background(Color(hex: 0x1B1408, alpha: 0.85))
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(GoldPalette.goldPrimary.opacity(0.65), lineWidth: 1))
+            }
+            .padding(.leading, 14)
+            .padding(.top, 14)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundColor(GoldPalette.goldBright)
-                        .lineLimit(3)
+            // Floating Vertical Poster Card overlapping Backdrop
+            CachedAsyncImage(urlString: posterUrl, contentMode: .fill) {
+                ZStack { GoldPalette.goldTile; BindaasMonogramIcon(size: 36) }
+            }
+            .frame(width: posterW, height: posterH)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(GoldPalette.goldPrimary, lineWidth: 1.5))
+            .padding(.leading, posterStart)
+            .padding(.top, 30)
 
-                    let chips = [year, rating.isEmpty ? "" : "★ \(rating)", duration, dateAdded.isEmpty ? "" : "Added \(dateAdded)"].filter { !$0.isEmpty }
-                    if !chips.isEmpty {
-                        Text(chips.joined(separator: "  •  "))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(GoldPalette.goldHighlight)
-                    }
-                    if !genre.isEmpty {
-                        Text(genre)
-                            .font(.system(size: 12))
-                            .foregroundColor(GoldPalette.textMuted)
-                            .lineLimit(2)
-                    }
-                    if !director.isEmpty {
-                        Button { onDirectorTap(director) } label: {
-                            Text("Director: \(director)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(GoldPalette.goldPrimary)
-                                .underline()
+            // Right Action Buttons + Title/Metadata cleanly below Backdrop
+            VStack(alignment: .leading, spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 9) {
+                        Button(action: onWatch) {
+                            Label(primaryLabel, systemImage: "play.fill")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(GoldPalette.textOnGold)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(GoldPalette.goldSelectedPill)
+                                .clipShape(Capsule())
                         }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 18)
+                        .buttonStyle(GoldPressButtonStyle())
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    Button(action: onWatch) {
-                        Label(primaryLabel, systemImage: "play.fill")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundColor(GoldPalette.textOnGold)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
-                            .background(GoldPalette.goldSelectedPill)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(GoldPressButtonStyle())
+                        if resumeMinutes > 0 {
+                            Button(action: onResume) {
+                                Text("Resume (\(resumeMinutes)m)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(GoldPalette.goldBright)
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 8)
+                                    .goldCard(cornerRadius: 20, background: GoldPalette.goldHeroTile)
+                            }
+                        }
 
-                    if resumeMinutes > 0 {
-                        Button(action: onResume) {
-                            Label("Resume (\(resumeMinutes)m)", systemImage: "play.circle")
-                                .font(.system(size: 13, weight: .bold))
+                        Button(action: onFav) {
+                            Label(isFav ? "Favorited" : "Favorite", systemImage: isFav ? "star.fill" : "star")
+                                .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(GoldPalette.goldBright)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 11)
-                                .goldCard(cornerRadius: 10, background: GoldPalette.goldHeroTile)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .goldCard(cornerRadius: 20, background: isFav ? GoldPalette.goldHeroTile : GoldPalette.goldTile)
+                        }
+
+                        Button(action: onDownload) {
+                            Label(downloadLabel, systemImage: "arrow.down.circle")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(GoldPalette.goldBright)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .goldCard(cornerRadius: 20)
+                        }
+
+                        if isLoading {
+                            ProgressView().tint(GoldPalette.goldBright).scaleEffect(0.8)
                         }
                     }
+                }
 
-                    Button(action: onDownload) {
-                        Label(downloadLabel, systemImage: "arrow.down.circle")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(GoldPalette.goldBright)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-                            .goldCard(cornerRadius: 10)
-                    }
+                Text(title)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(GoldPalette.textPrimary)
+                    .lineLimit(2)
 
-                    Button(action: onFav) {
-                        Image(systemName: isFav ? "star.fill" : "star")
-                            .font(.system(size: 16))
-                            .foregroundColor(GoldPalette.goldBright)
-                            .padding(11)
-                            .goldCard(cornerRadius: 10, background: isFav ? GoldPalette.goldHeroTile : GoldPalette.goldTile)
+                let metaParts = [year, genre, rating.isEmpty ? "" : "★ \(rating)", duration, dateAdded.isEmpty ? "" : "Added \(dateAdded)"].filter { !$0.isEmpty }
+                if !metaParts.isEmpty {
+                    Text(metaParts.joined(separator: "  •  "))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(GoldPalette.goldHighlight)
+                        .lineLimit(2)
+                }
+
+                if !director.isEmpty {
+                    Button { onDirectorTap(director) } label: {
+                        Text("Director: \(director)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(GoldPalette.goldPrimary)
+                            .underline()
                     }
                 }
-                .padding(.horizontal, 18)
             }
+            .padding(.leading, rightStart)
+            .padding(.trailing, 20)
+            .padding(.top, backdropHeight + 8)
         }
+        .padding(.bottom, 6)
     }
 }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Exact 1:1 landscape replica of Android CatchupScreen.kt
 struct CatchupView: View {
     @EnvironmentObject private var controller: PlayerController
 
@@ -43,91 +44,72 @@ struct CatchupView: View {
         }()
 
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
-
             ZStack {
                 GoldPalette.obsidianAmbient.ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // Header
-                    HStack(spacing: 8) {
-                        Button {
-                            controller.navigate(to: .home)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.left")
-                                Text("Home")
+                    // Exact Android Top Bar
+                    HStack(spacing: 10) {
+                        Button { controller.navigate(to: .home) } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold))
+                                Text("Home").font(.system(size: 13, weight: .semibold))
                             }
-                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(GoldPalette.goldBright)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .goldCard(cornerRadius: 8)
                         }
 
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundColor(GoldPalette.goldBright)
                         Text("7-Day Catchup (\(catchupChannels.count))")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(GoldPalette.goldBright)
                             .lineLimit(1)
 
-                        Spacer()
+                        Spacer(minLength: 8)
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundColor(GoldPalette.goldBright)
+                            TextField("Search catchup...", text: $searchQuery)
+                                .font(.system(size: 12))
+                                .foregroundColor(GoldPalette.textGoldLight)
+                            if !searchQuery.isEmpty {
+                                Button { searchQuery = "" } label: {
+                                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(GoldPalette.goldBright)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: 210)
+                        .frame(height: 32)
+                        .background(Color(hex: 0x141008))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(GoldPalette.goldPrimary.opacity(0.6), lineWidth: 1))
 
                         Text(IstTimeHelper.formatCurrentIstClock(use24Hour: controller.settings.use24HourTime))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(GoldPalette.goldPrimary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .goldCard(cornerRadius: 8, background: GoldPalette.goldTile, borderColor: GoldPalette.goldHairline)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color(hex: 0x0A0805))
 
-                    // Search Bar
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundColor(GoldPalette.goldPrimary)
-                        TextField("Search catchup channels...", text: $searchQuery)
-                            .font(.system(size: 13))
-                            .foregroundColor(GoldPalette.textGoldLight)
+                        BindaasBrandLogo(compact: true)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color(hex: 0x141008))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
+                    .background(Color(hex: 0x0A0805))
+                    .overlay(Rectangle().stroke(GoldPalette.goldHairline, lineWidth: 1))
 
                     if catchupChannels.isEmpty {
                         emptyState
-                    } else if isLandscape {
+                    } else {
                         HStack(spacing: 0) {
                             channelList.frame(width: geo.size.width * 0.36)
                             Rectangle().fill(GoldPalette.goldHairline).frame(width: 1)
                             programsPane(grouped: grouped, dayPrograms: dayPrograms)
                                 .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        VStack(spacing: 8) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(catchupChannels) { ch in
-                                        let sel = activeChannel?.id == ch.id
-                                        Button {
-                                            controller.loadChannelEpg(ch)
-                                        } label: {
-                                            Text(ch.name)
-                                                .font(.system(size: 12, weight: sel ? .bold : .medium))
-                                                .foregroundColor(sel ? GoldPalette.textOnGold : GoldPalette.textGoldLight)
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 7)
-                                                .background(sel ? GoldPalette.goldSelectedPill : GoldPalette.goldTile)
-                                                .clipShape(Capsule())
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 14)
-                            }
-                            programsPane(grouped: grouped, dayPrograms: dayPrograms)
                         }
                     }
                 }
@@ -142,26 +124,32 @@ struct CatchupView: View {
         VStack(spacing: 12) {
             Spacer()
             Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 46))
-                .foregroundColor(GoldPalette.goldPrimary.opacity(0.65))
+                .font(.system(size: 48))
+                .foregroundColor(GoldPalette.goldPrimary.opacity(0.6))
             Text(controller.activePlaylist == nil ? "No Active Playlist" : "No Catchup-Enabled Channels Found")
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 18, weight: .bold))
                 .foregroundColor(GoldPalette.goldBright)
-            Text("Refresh your Xtream playlist if your server supports tv_archive catchup.")
+            Text(controller.activePlaylist == nil ? "Import or select an Xtream playlist first" : "Tap Refresh Playlist if your server added tv_archive catchup channels recently")
                 .font(.system(size: 13))
                 .foregroundColor(GoldPalette.textMuted)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-            Button {
-                controller.reloadActivePlaylist()
-            } label: {
-                Label("Refresh Playlist", systemImage: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(GoldPalette.textOnGold)
+            HStack(spacing: 10) {
+                if controller.activePlaylist != nil {
+                    Button { controller.reloadActivePlaylist() } label: {
+                        Label("Refresh Playlist", systemImage: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(GoldPalette.textOnGold)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(GoldPalette.goldSelectedPill)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                Button("Back to Home") { controller.navigate(to: .home) }
+                    .font(.system(size: 13))
+                    .foregroundColor(GoldPalette.goldBright)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(GoldPalette.goldSelectedPill)
-                    .clipShape(Capsule())
+                    .padding(.vertical, 9)
+                    .goldCard(cornerRadius: 8)
             }
             Spacer()
         }
@@ -170,18 +158,18 @@ struct CatchupView: View {
     private var channelList: some View {
         List(catchupChannels) { ch in
             let sel = activeChannel?.id == ch.id
-            Button {
-                controller.loadChannelEpg(ch)
-            } label: {
+            Button { controller.loadChannelEpg(ch) } label: {
                 HStack(spacing: 8) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0x0A0805))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(GoldPalette.goldHairline, lineWidth: 0.7))
                         CachedAsyncImage(urlString: ch.logoUrl, contentMode: .fit) {
                             Text("B").font(.system(size: 11, weight: .heavy)).foregroundColor(GoldPalette.goldPrimary)
                         }
                         .padding(2)
                     }
                     .frame(width: 28, height: 28)
+
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ch.name)
                             .font(.system(size: 13, weight: sel ? .bold : .medium))
@@ -203,7 +191,7 @@ struct CatchupView: View {
                 }
             }
             .listRowBackground(sel ? Color(hex: 0x281F0C) : Color.clear)
-            .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.4))
+            .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.35))
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -226,15 +214,12 @@ struct CatchupView: View {
                 .padding(.horizontal, 14)
             }
 
-            // 7-day selector ribbon
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(Array(days.enumerated()), id: \.offset) { idx, day in
                         let cnt = grouped[day.dayKey]?.count ?? 0
                         let sel = idx == selectedDayIdx
-                        Button {
-                            selectedDayIdx = idx
-                        } label: {
+                        Button { selectedDayIdx = idx } label: {
                             Text(cnt > 0 ? "\(day.label) (\(cnt))" : day.label)
                                 .font(.system(size: 12, weight: sel ? .bold : .medium))
                                 .foregroundColor(sel ? GoldPalette.textOnGold : GoldPalette.textGoldLight)
@@ -264,8 +249,6 @@ struct CatchupView: View {
                     Text("No past catchup programs returned for \(days[selectedDayIdx].label)")
                         .font(.system(size: 13))
                         .foregroundColor(GoldPalette.textMuted)
-                        .multilineTextAlignment(.center)
-                        .padding()
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -279,7 +262,7 @@ struct CatchupView: View {
 
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(dur.isEmpty ? "\(sTime) - \(eTime)" : "\(sTime) - \(eTime) • \(dur)")
+                                    Text(dur.isEmpty ? "\(sTime) - \(eTime)" : "\(sTime) - \(eTime)  •  \(dur)")
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(GoldPalette.goldPrimary)
                                     Text(prog.title)
@@ -308,16 +291,16 @@ struct CatchupView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .goldCard(cornerRadius: 10, background: GoldPalette.obsidianCard, borderColor: GoldPalette.goldHairline)
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 18)
                 }
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 12)
     }
 }

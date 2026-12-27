@@ -346,58 +346,65 @@ struct TrialExpiredGateView: View {
 
         ZStack {
             Color(hex: 0x050407, alpha: 0.92).ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 14) {
+            HStack(spacing: 22) {
+                VStack(alignment: .leading, spacing: 10) {
                     Label(lic.status == "banned" ? "Device Access Suspended" : "7-Day Free Trial Expired", systemImage: "lock.fill")
                         .font(.system(size: 19, weight: .heavy))
                         .foregroundColor(GoldPalette.goldBright)
 
-                    Text("Scan or tap the QR code to auto-login on our activation portal and activate your MAC address.")
-                        .font(.system(size: 13))
+                    Text("Your 7-day trial on this device has ended. Scan the QR code or click it to auto-login on our activation portal and activate your MAC address for Lifetime streaming.")
+                        .font(.system(size: 12.5))
                         .foregroundColor(GoldPalette.textGoldLight)
-                        .multilineTextAlignment(.center)
-
-                    BindaasQrCodeBox(content: qrUrl, size: 120) {
-                        controller.openExternalUrl(actUrl)
-                    }
 
                     credentialTile("MAC Address", lic.macAddress)
                     credentialTile("Device Key", lic.deviceKey)
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button { controller.syncCloudNow() } label: {
                             Label("Check Activation", systemImage: "arrow.clockwise")
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.system(size: 12, weight: .bold))
                                 .foregroundColor(GoldPalette.textOnGold)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
                                 .background(GoldPalette.goldSelectedPill)
                                 .clipShape(RoundedRectangle(cornerRadius: 9))
                         }
                         Button { controller.openExternalUrl(actUrl) } label: {
                             Label("Open Portal", systemImage: "safari")
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.system(size: 12, weight: .bold))
                                 .foregroundColor(GoldPalette.goldBright)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
                                 .goldCard(cornerRadius: 9)
                         }
                         Button("Playlists") {
                             controller.showTrialExpiredGate = false
                             controller.navigate(to: .playlists)
                         }
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(GoldPalette.textGoldLight)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
                         .goldCard(cornerRadius: 9)
                     }
                 }
-                .padding(22)
-                .frame(maxWidth: 460)
-                .goldCard(cornerRadius: 18, background: GoldPalette.obsidianPanel, borderColor: GoldPalette.goldBright, borderWidth: 1.6)
-                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(spacing: 8) {
+                    BindaasQrCodeBox(content: qrUrl, size: 112) {
+                        controller.openExternalUrl(actUrl)
+                    }
+                    Text("Scan or Click QR to Auto-Login & Activate")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(GoldPalette.goldBright)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(width: 190)
             }
+            .padding(22)
+            .frame(maxWidth: 740)
+            .goldCard(cornerRadius: 18, background: GoldPalette.obsidianPanel, borderColor: GoldPalette.goldBright, borderWidth: 1.8)
+            .padding(20)
         }
     }
 

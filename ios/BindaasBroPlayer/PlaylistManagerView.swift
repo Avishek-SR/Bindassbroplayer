@@ -25,33 +25,24 @@ struct PlaylistManagerView: View {
         let autoLoginUrl = license.effectiveQrUrl()
 
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
+            let totalW = max(1, geo.size.width - 14)
+            let rightW = totalW * (0.70 / 2.28)
 
             ZStack {
                 GoldPalette.obsidianAmbient.ignoresSafeArea()
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     headerBar(license: license)
 
-                    if isLandscape {
-                        HStack(spacing: 14) {
-                            workspacePanel
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            qrPod(license: license, autoLoginUrl: autoLoginUrl)
-                                .frame(width: min(290, geo.size.width * 0.32))
-                        }
-                    } else {
-                        ScrollView(showsIndicators: false) {
-                            VStack(spacing: 14) {
-                                workspacePanel
-                                    .frame(minHeight: 360)
-                                qrPod(license: license, autoLoginUrl: autoLoginUrl)
-                            }
-                            .padding(.bottom, 20)
-                        }
+                    HStack(spacing: 14) {
+                        workspacePanel
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        qrPod(license: license, autoLoginUrl: autoLoginUrl)
+                            .frame(width: rightW)
+                            .frame(maxHeight: .infinity)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
                 if let modalPl = selectedPlaylistForMenu {
@@ -95,15 +86,28 @@ struct PlaylistManagerView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Glassico Playlist Studio")
-                    .font(.system(size: 16, weight: .heavy))
+                    .font(.system(size: 17, weight: .heavy))
                     .foregroundColor(GoldPalette.goldBright)
                     .lineLimit(1)
-                Text(license.statusLabel)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(statusTint)
+                Text("Unlimited Playlists • Instant Cloud Sync • Scan or Tap QR to Auto-Login")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(GoldPalette.textMuted)
+                    .lineLimit(1)
             }
 
             Spacer()
+
+            HStack(spacing: 5) {
+                Circle().fill(statusTint).frame(width: 7, height: 7)
+                Text(license.statusLabel)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(statusTint)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(statusTint.opacity(0.14))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(statusTint.opacity(0.45), lineWidth: 1))
 
             Button {
                 controller.syncCloudNow()
@@ -115,14 +119,16 @@ struct PlaylistManagerView: View {
                         Image(systemName: "arrow.triangle.2.circlepath.icloud")
                             .font(.system(size: 14))
                     }
-                    Text("Sync")
-                        .font(.system(size: 12, weight: .bold))
+                    Text("Sync Cloud")
+                        .font(.system(size: 11.5, weight: .bold))
                 }
                 .foregroundColor(GoldPalette.goldBright)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .goldCard(cornerRadius: 10, background: GoldPalette.glassicoFocusCard)
             }
+
+            BindaasBrandLogo(compact: true)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -345,12 +351,13 @@ struct PlaylistManagerView: View {
     }
 
     private func qrPod(license: DeviceLicenseInfo, autoLoginUrl: String) -> some View {
-        VStack(spacing: 10) {
+        ScrollView(showsIndicators: false) {
+        VStack(spacing: 8) {
             Text("Scan or Tap QR to Login")
-                .font(.system(size: 13.5, weight: .heavy))
+                .font(.system(size: 13, weight: .heavy))
                 .foregroundColor(GoldPalette.goldBright)
 
-            BindaasQrCodeBox(content: autoLoginUrl, size: 118) {
+            BindaasQrCodeBox(content: autoLoginUrl, size: 96) {
                 controller.openExternalUrl(autoLoginUrl)
             }
 
@@ -388,7 +395,8 @@ struct PlaylistManagerView: View {
                 .foregroundColor(GoldPalette.textMuted)
                 .multilineTextAlignment(.center)
         }
-        .padding(14)
+        }
+        .padding(12)
         .goldCard(
             cornerRadius: 18,
             background: LinearGradient(colors: [Color(hex: 0x2B1E0D, alpha: 0.88), Color(hex: 0x140E07, alpha: 0.92), Color(hex: 0x090705, alpha: 0.96)], startPoint: .top, endPoint: .bottom),
@@ -507,6 +515,16 @@ struct PlaylistManagerView: View {
                 .frame(width: 12, height: 12)
                 .overlay(Circle().stroke(Color(hex: 0x080604), lineWidth: 1.5))
                 .offset(x: -2, y: 2)
+            if pl.isProtected {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(GoldPalette.amberWarn)
+                    .padding(4)
+                    .background(Color(hex: 0x181208, alpha: 0.94))
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(GoldPalette.amberWarn, lineWidth: 1))
+                    .frame(maxWidth: diameter, maxHeight: diameter, alignment: .bottomTrailing)
+            }
         }
     }
 
