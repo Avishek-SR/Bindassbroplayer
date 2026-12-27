@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bindaas.broplayer.BuildConfig
 import com.bindaas.broplayer.data.MediaSection
 
 @Composable
@@ -352,7 +353,7 @@ fun HomeScreen(
                 }
 
                 Text(
-                    text = "v3.4.0",
+                    text = "v${BuildConfig.VERSION_NAME}",
                     color = GoldPalette.GoldPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium

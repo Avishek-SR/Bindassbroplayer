@@ -1,5 +1,6 @@
 package com.bindaas.broplayer.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +67,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
@@ -580,7 +587,67 @@ fun BrowserScreen(
 
                     val catListState = rememberLazyListState()
                     val catDragState = rememberDragReorderState<MediaCategory>()
-                    val displayedCategories = catDragState.activeList ?: catDragState.pendingReleaseList ?: visibleCategories
+                    var remoteMoveMode by remember { mutableStateOf(false) }
+                    var grabbedCatId by remember { mutableStateOf<String?>(null) }
+                    var grabbedCats by remember { mutableStateOf<List<MediaCategory>?>(null) }
+                    val displayedCategories = grabbedCats ?: catDragState.activeList ?: catDragState.pendingReleaseList ?: visibleCategories
+
+                    fun commitGrabbedCategory() {
+                        val list = grabbedCats
+                        grabbedCatId = null
+                        grabbedCats = null
+                        if (!list.isNullOrEmpty()) {
+                            controller.saveCustomCategoryOrder(section, list.map { it.id })
+                        }
+                    }
+
+                    LaunchedEffect(grabbedCats, grabbedCatId) {
+                        val id = grabbedCatId ?: return@LaunchedEffect
+                        val list = grabbedCats ?: return@LaunchedEffect
+                        val idx = list.indexOfFirst { it.id == id }
+                        if (idx >= 0) {
+                            catListState.animateScrollToItem((idx + 3 - 2).coerceAtLeast(0))
+                        }
+                    }
+
+                    BackHandler(enabled = grabbedCatId != null || remoteMoveMode) {
+                        if (grabbedCatId != null) commitGrabbedCategory() else remoteMoveMode = false
+                    }
+
+                    if (state.isTvDevice || remoteMoveMode || grabbedCatId != null) {
+                        GoldFocusableSurface(
+                            onClick = {
+                                if (grabbedCatId != null) commitGrabbedCategory() else remoteMoveMode = !remoteMoveMode
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).height(32.dp),
+                            shape = RoundedCornerShape(7.dp),
+                            backgroundBrush = if (grabbedCatId != null || remoteMoveMode) GoldPalette.GoldSelectedPillBrush else GoldPalette.GoldTileBrush
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = "Reorder Categories",
+                                    tint = if (grabbedCatId != null || remoteMoveMode) GoldPalette.TextOnGold else GoldPalette.GoldBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = when {
+                                        grabbedCatId != null -> "▲▼ Move • OK Save"
+                                        remoteMoveMode -> "Done Reordering"
+                                        else -> "Move Categories"
+                                    },
+                                    color = if (grabbedCatId != null || remoteMoveMode) GoldPalette.TextOnGold else GoldPalette.GoldBright,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
 
                     LazyColumn(
                         state = catListState,
@@ -622,8 +689,9 @@ fun BrowserScreen(
                         }
                         items(displayedCategories, key = { "cat_${it.id}" }) { cat ->
                             val rowKey = "cat_${cat.id}"
-                            val dragging = catDragState.draggingKey == rowKey
-                            val itemMod = if (dragging) {
+                            val isGrabbed = grabbedCatId == cat.id
+                            val dragging = catDragState.draggingKey == rowKey || isGrabbed
+                            val itemMod = if (catDragState.draggingKey == rowKey) {
                                 Modifier
                                     .zIndex(2f)
                                     .graphicsLayer {
@@ -632,7 +700,47 @@ fun BrowserScreen(
                                         scaleY = 1.03f
                                     }
                             } else {
-                                Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                Modifier
+                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                    .onPreviewKeyEvent { ev ->
+                                        if (isGrabbed) {
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                                val list = grabbedCats?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                val idx = list.indexOfFirst { it.id == cat.id }
+                                                if (idx > 0) {
+                                                    val moved = list.removeAt(idx)
+                                                    list.add(idx - 1, moved)
+                                                    grabbedCats = list
+                                                }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                                val list = grabbedCats?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                val idx = list.indexOfFirst { it.id == cat.id }
+                                                if (idx in 0 until list.lastIndex) {
+                                                    val moved = list.removeAt(idx)
+                                                    list.add(idx + 1, moved)
+                                                    grabbedCats = list
+                                                }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (ev.type == KeyEventType.KeyUp &&
+                                                (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                                            ) {
+                                                commitGrabbedCategory()
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        } else {
+                                            val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+                                            if (isOk && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount >= 4) {
+                                                grabbedCatId = cat.id
+                                                grabbedCats = displayedCategories.toList()
+                                                remoteMoveMode = true
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
+                                        false
+                                    }
                             }
                             SidebarCategoryButton(
                                 label = cat.name,
@@ -640,7 +748,16 @@ fun BrowserScreen(
                                 selected = selectedCategory == cat.id,
                                 isDragging = dragging,
                                 modifier = itemMod
-                            ) { controller.selectCategoryCheckingLock(section, cat.id, cat.name) }
+                            ) {
+                                if (isGrabbed) {
+                                    commitGrabbedCategory()
+                                } else if (remoteMoveMode) {
+                                    grabbedCatId = cat.id
+                                    grabbedCats = displayedCategories.toList()
+                                } else {
+                                    controller.selectCategoryCheckingLock(section, cat.id, cat.name)
+                                }
+                            }
                         }
                     }
                 }

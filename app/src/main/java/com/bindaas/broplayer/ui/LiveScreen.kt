@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -447,14 +449,63 @@ fun LiveScreen(
         state.epgPrograms.filter { IstTimeHelper.isUpcomingOrLive(it, nowEpochSec) }
     }
 
-    // Drag Reorder States for Categories & Channels
+    // Drag + TV Remote Reorder States for Categories & Channels
     val catListState = rememberLazyListState()
     val catDragState = rememberDragReorderState<MediaCategory>()
-    val displayedCategories = catDragState.activeList ?: catDragState.pendingReleaseList ?: filteredCategories
+    var remoteMoveMode by remember { mutableStateOf(false) }
+    var grabbedCatId by remember { mutableStateOf<String?>(null) }
+    var grabbedCats by remember { mutableStateOf<List<MediaCategory>?>(null) }
+    val displayedCategories = grabbedCats ?: catDragState.activeList ?: catDragState.pendingReleaseList ?: filteredCategories
 
     val chanListState = rememberLazyListState()
     val chanDragState = rememberDragReorderState<LiveChannel>()
-    val displayedChannels = chanDragState.activeList ?: chanDragState.pendingReleaseList ?: visibleChannels
+    var grabbedChannelId by remember { mutableStateOf<String?>(null) }
+    var grabbedChannels by remember { mutableStateOf<List<LiveChannel>?>(null) }
+    val displayedChannels = grabbedChannels ?: chanDragState.activeList ?: chanDragState.pendingReleaseList ?: visibleChannels
+
+    fun commitGrabbedCategory() {
+        val list = grabbedCats
+        grabbedCatId = null
+        grabbedCats = null
+        if (!list.isNullOrEmpty()) {
+            controller.saveCustomCategoryOrder(MediaSection.LIVE, list.map { it.id })
+        }
+    }
+
+    fun commitGrabbedChannel() {
+        val list = grabbedChannels
+        grabbedChannelId = null
+        grabbedChannels = null
+        if (!list.isNullOrEmpty()) {
+            controller.saveCustomChannelOrder(selectedCategory, list.map { it.id })
+        }
+    }
+
+    LaunchedEffect(grabbedCats, grabbedCatId) {
+        val id = grabbedCatId ?: return@LaunchedEffect
+        val list = grabbedCats ?: return@LaunchedEffect
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            catListState.animateScrollToItem((idx + 3 - 2).coerceAtLeast(0))
+        }
+    }
+
+    LaunchedEffect(grabbedChannels, grabbedChannelId) {
+        val id = grabbedChannelId ?: return@LaunchedEffect
+        val list = grabbedChannels ?: return@LaunchedEffect
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            chanListState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+        }
+    }
+
+    BackHandler(enabled = !isFullscreen && (grabbedCatId != null || grabbedChannelId != null || remoteMoveMode)) {
+        when {
+            grabbedCatId != null -> commitGrabbedCategory()
+            grabbedChannelId != null -> commitGrabbedChannel()
+            else -> remoteMoveMode = false
+        }
+    }
 
     // Restore scroll position to the currently playing channel & selected category on LiveScreen entry
     // (e.g., when closing fullscreen PlayerScreen, stay centered on the playing channel instead of jumping to top)
@@ -586,6 +637,45 @@ fun LiveScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
+                    if (state.isTvDevice || remoteMoveMode || grabbedCatId != null || grabbedChannelId != null) {
+                        val isMovingAny = grabbedCatId != null || grabbedChannelId != null
+                        GoldFocusableSurface(
+                            onClick = {
+                                when {
+                                    grabbedCatId != null -> commitGrabbedCategory()
+                                    grabbedChannelId != null -> commitGrabbedChannel()
+                                    else -> remoteMoveMode = !remoteMoveMode
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            backgroundBrush = if (isMovingAny || remoteMoveMode) GoldPalette.GoldSelectedPillBrush else GoldPalette.GoldTileBrush,
+                            normalBorderWidth = 0.8.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = "Reorder",
+                                    tint = if (isMovingAny || remoteMoveMode) GoldPalette.TextOnGold else GoldPalette.GoldBright,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isMovingAny -> "▲▼ OK Save"
+                                        remoteMoveMode -> "Done"
+                                        else -> "Move"
+                                    },
+                                    color = if (isMovingAny || remoteMoveMode) GoldPalette.TextOnGold else GoldPalette.GoldBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     BindaasBrandLogo(compact = true)
                 }
 
@@ -685,8 +775,9 @@ fun LiveScreen(
                             contentType = { "live_cat" }
                         ) { cat ->
                             val rowKey = "cat_${cat.id}"
-                            val dragging = catDragState.draggingKey == rowKey
-                            val itemMod = if (dragging) {
+                            val isGrabbed = grabbedCatId == cat.id
+                            val dragging = catDragState.draggingKey == rowKey || isGrabbed
+                            val itemMod = if (catDragState.draggingKey == rowKey) {
                                 Modifier
                                     .zIndex(2f)
                                     .graphicsLayer {
@@ -695,7 +786,49 @@ fun LiveScreen(
                                         scaleY = 1.03f
                                     }
                             } else {
-                                Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                Modifier
+                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                    .onPreviewKeyEvent { ev ->
+                                        if (isGrabbed) {
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                                val list = grabbedCats?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                val idx = list.indexOfFirst { it.id == cat.id }
+                                                if (idx > 0) {
+                                                    val moved = list.removeAt(idx)
+                                                    list.add(idx - 1, moved)
+                                                    grabbedCats = list
+                                                }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                                val list = grabbedCats?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                val idx = list.indexOfFirst { it.id == cat.id }
+                                                if (idx in 0 until list.lastIndex) {
+                                                    val moved = list.removeAt(idx)
+                                                    list.add(idx + 1, moved)
+                                                    grabbedCats = list
+                                                }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            if (ev.type == KeyEventType.KeyUp &&
+                                                (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                                            ) {
+                                                commitGrabbedCategory()
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        } else {
+                                            val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+                                            if (isOk && ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount >= 4) {
+                                                grabbedChannelId = null
+                                                grabbedChannels = null
+                                                grabbedCatId = cat.id
+                                                grabbedCats = displayedCategories.toList()
+                                                remoteMoveMode = true
+                                                return@onPreviewKeyEvent true
+                                            }
+                                        }
+                                        false
+                                    }
                             }
                             LiveCategoryRow(
                                 label = cat.name.uppercase(),
@@ -703,7 +836,18 @@ fun LiveScreen(
                                 selected = selectedCategory == cat.id,
                                 isDragging = dragging,
                                 modifier = itemMod
-                            ) { controller.selectCategoryCheckingLock(MediaSection.LIVE, cat.id, cat.name) }
+                            ) {
+                                if (isGrabbed) {
+                                    commitGrabbedCategory()
+                                } else if (remoteMoveMode) {
+                                    grabbedChannelId = null
+                                    grabbedChannels = null
+                                    grabbedCatId = cat.id
+                                    grabbedCats = displayedCategories.toList()
+                                } else {
+                                    controller.selectCategoryCheckingLock(MediaSection.LIVE, cat.id, cat.name)
+                                }
+                            }
                         }
                     }
 
@@ -747,10 +891,11 @@ fun LiveScreen(
                                 contentType = { "live_channel" }
                             ) { ch ->
                                 val rowKey = "ch_${ch.id}"
-                                val dragging = chanDragState.draggingKey == rowKey
+                                val isGrabbed = grabbedChannelId == ch.id
+                                val dragging = chanDragState.draggingKey == rowKey || isGrabbed
                                 val isPlayingThis = activeChannel?.id == ch.id
                                 val isFav = favKeys.contains("live_${ch.id}")
-                                val itemMod = if (dragging) {
+                                val itemMod = if (chanDragState.draggingKey == rowKey) {
                                     Modifier
                                         .zIndex(2f)
                                         .graphicsLayer {
@@ -759,7 +904,39 @@ fun LiveScreen(
                                             scaleY = 1.03f
                                         }
                                 } else {
-                                    Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                    Modifier
+                                        .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                        .onPreviewKeyEvent { ev ->
+                                            if (isGrabbed) {
+                                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                                    val list = grabbedChannels?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                    val idx = list.indexOfFirst { it.id == ch.id }
+                                                    if (idx > 0) {
+                                                        val moved = list.removeAt(idx)
+                                                        list.add(idx - 1, moved)
+                                                        grabbedChannels = list
+                                                    }
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                                    val list = grabbedChannels?.toMutableList() ?: return@onPreviewKeyEvent true
+                                                    val idx = list.indexOfFirst { it.id == ch.id }
+                                                    if (idx in 0 until list.lastIndex) {
+                                                        val moved = list.removeAt(idx)
+                                                        list.add(idx + 1, moved)
+                                                        grabbedChannels = list
+                                                    }
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                if (ev.type == KeyEventType.KeyUp &&
+                                                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                                                ) {
+                                                    commitGrabbedChannel()
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                            }
+                                            false
+                                        }
                                 }
                                 LiveChannelRow(
                                     channel = ch,
@@ -768,7 +945,14 @@ fun LiveScreen(
                                     isDragging = dragging,
                                     modifier = itemMod,
                                     onClick = {
-                                        if (isPlayingThis) {
+                                        if (isGrabbed) {
+                                            commitGrabbedChannel()
+                                        } else if (remoteMoveMode) {
+                                            grabbedCatId = null
+                                            grabbedCats = null
+                                            grabbedChannelId = ch.id
+                                            grabbedChannels = displayedChannels.toList()
+                                        } else if (isPlayingThis) {
                                             controller.openLiveChannel(ch, visibleChannels)
                                         } else {
                                             controller.loadChannelEpg(ch)

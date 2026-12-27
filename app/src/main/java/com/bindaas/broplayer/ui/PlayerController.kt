@@ -1,6 +1,8 @@
 package com.bindaas.broplayer.ui
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -11,7 +13,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.bindaas.broplayer.BuildConfig
+import com.bindaas.broplayer.data.ApkDownloadRegistry
 import com.bindaas.broplayer.data.ApkDownloadStatus
+import com.bindaas.broplayer.data.ApkUpdateService
 import com.bindaas.broplayer.data.AppNotificationItem
 import com.bindaas.broplayer.data.AppSettings
 import com.bindaas.broplayer.data.AppUpdateInfo
@@ -137,6 +141,7 @@ data class BindaasUiState(
     val isDownloadingAppUpdate: Boolean = false,
     val appUpdateDownloadProgress: Int = 0,
     val apkDownloadStatus: ApkDownloadStatus = ApkDownloadStatus(),
+    val isTvDevice: Boolean = false,
     val supportContact: SupportContactInfo = SupportContactInfo(),
     val notifications: List<AppNotificationItem> = emptyList(),
     val unreadNotificationsCount: Int = 0,
@@ -263,7 +268,22 @@ class PlayerController(context: Context) {
         const val DEMO_PLAYLIST_ID = "demo_playlist_builtin"
     }
 
+    private fun detectIsTvDevice(deviceTypeSetting: Int): Boolean {
+        return when (deviceTypeSetting) {
+            1 -> true
+            2 -> false
+            else -> {
+                val uiModeTv = (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                val hasLeanback = appCtx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                val noTouch = !appCtx.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                uiModeTv || hasLeanback || noTouch
+            }
+        }
+    }
+
     init {
+        ApkDownloadRegistry.restoreFromPrefs(appCtx)
+
         scope.launch {
             downloadManager.tasks.collect { taskMap ->
                 _state.update { it.copy(downloads = taskMap) }
@@ -271,7 +291,7 @@ class PlayerController(context: Context) {
         }
 
         scope.launch {
-            downloadManager.apkUpdateState.collect { apkSt ->
+            ApkDownloadRegistry.status.collect { apkSt ->
                 _state.update { cur ->
                     val sameVersion = cur.availableAppUpdate == null || cur.availableAppUpdate.versionCode == apkSt.versionCode
                     cur.copy(
@@ -281,8 +301,8 @@ class PlayerController(context: Context) {
                     )
                 }
                 val availVer = _state.value.availableAppUpdate?.versionCode ?: 0
-                if (apkSt.isCompleted && apkSt.versionCode >= BuildConfig.VERSION_CODE && (availVer == 0 || apkSt.versionCode == availVer) && downloadManager.shouldAutoPromptInstall(apkSt.dmId)) {
-                    downloadManager.markApkInstallPrompted(apkSt.dmId)
+                if (apkSt.isCompleted && apkSt.versionCode > BuildConfig.VERSION_CODE && (availVer == 0 || apkSt.versionCode == availVer) && ApkDownloadRegistry.shouldAutoPrompt(appCtx, apkSt.versionCode)) {
+                    ApkDownloadRegistry.markPrompted(appCtx, apkSt.versionCode)
                     runCatching { Uri.parse(apkSt.localUri) }.getOrNull()?.let { uri ->
                         _installApkEvents.tryEmit(uri)
                     }
@@ -363,6 +383,7 @@ class PlayerController(context: Context) {
                 settings = settings,
                 sortOrderBySection = restoredSorts,
                 customOrders = customOrders,
+                isTvDevice = detectIsTvDevice(settings.deviceType),
                 isLoadingContent = active != null && !hasCache,
                 loadingStatus = if (active != null && !hasCache) "Loading ${active.name}..." else "",
                 deviceLicense = initialLicense,
@@ -512,25 +533,24 @@ class PlayerController(context: Context) {
             _openPlayStoreUpdateEvents.tryEmit(BuildConfig.APPLICATION_ID)
             return
         }
-        val st = downloadManager.enqueueApkUpdate(info)
-        if (st.isCompleted && st.localUri.isNotBlank()) {
-            downloadManager.markApkInstallPrompted(st.dmId)
-            runCatching { Uri.parse(st.localUri) }.getOrNull()?.let { uri ->
+        val cur = ApkDownloadRegistry.status.value
+        if (cur.isCompleted && cur.versionCode == info.versionCode && cur.localUri.isNotBlank()) {
+            ApkDownloadRegistry.markPrompted(appCtx, info.versionCode)
+            runCatching { Uri.parse(cur.localUri) }.getOrNull()?.let { uri ->
                 _installApkEvents.tryEmit(uri)
             }
             return
         }
-        if (st.isActive) {
-            _state.update {
-                it.copy(
-                    apkDownloadStatus = st,
-                    isDownloadingAppUpdate = true,
-                    appUpdateDownloadProgress = st.progressPercent,
-                    statusBanner = "Downloading v${info.versionName} in background (${st.savedDisplayPath})..."
-                )
-            }
-        } else {
-            _state.update { it.copy(statusBanner = "Unable to start APK download. Please check connection and retry.") }
+        if (cur.isActive && cur.versionCode == info.versionCode) {
+            return
+        }
+        ApkUpdateService.startDownload(appCtx, info)
+        _state.update {
+            it.copy(
+                isDownloadingAppUpdate = true,
+                appUpdateDownloadProgress = 0,
+                statusBanner = "Fast background download started (saving to Downloads/BindaasBroPlayer)..."
+            )
         }
     }
 
@@ -1934,7 +1954,7 @@ class PlayerController(context: Context) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = transform(_state.value.settings)
-        _state.update { it.copy(settings = next) }
+        _state.update { it.copy(settings = next, isTvDevice = detectIsTvDevice(next.deviceType)) }
         scope.launch(Dispatchers.IO) {
             storage.saveSettings(next)
         }
