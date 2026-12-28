@@ -52,7 +52,7 @@ enum VideoAspectMode: Int, CaseIterable {
 /// HTTP headers, per-session redirect cookies, and self-signed TLS.
 @MainActor
 final class AvPlayerEngine: NSObject, ObservableObject {
-    nonisolated(unsafe) let player = AVPlayer()
+    let player = AVPlayer()
     #if canImport(MobileVLCKit)
     nonisolated(unsafe) let vlcPlayer = VLCMediaPlayer()
     nonisolated(unsafe) private var aspectRatioCString: UnsafeMutablePointer<CChar>?

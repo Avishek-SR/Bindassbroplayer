@@ -355,7 +355,7 @@ struct LiveView: View {
             HStack(spacing: 6) {
                 Text(label)
                     .font(.system(size: 11.5, weight: (selected || isHovered) ? .bold : .regular))
-                    .foregroundColor(selected ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldLight : GoldPalette.textGoldLight))
+                    .foregroundColor(selected ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldHighlight : GoldPalette.textGoldLight))
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
@@ -394,74 +394,7 @@ struct LiveView: View {
             } else {
                 List {
                     ForEach(visibleChannels) { ch in
-                        let isActive = activeChannel?.id == ch.id
-                        let isHovered = hoveredChannelId == ch.id
-                        let isFav = controller.isFavorite("live_\(ch.id)")
-                        Button {
-                            if isActive {
-                                controller.openLiveChannel(ch, queue: visibleChannels)
-                            } else {
-                                controller.loadChannelEpg(ch)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text("\(ch.num)")
-                                    .font(.system(size: 11.5, weight: isActive ? .bold : .regular))
-                                    .foregroundColor(isActive ? GoldPalette.goldBright : GoldPalette.textMuted)
-                                    .frame(minWidth: 34, alignment: .leading)
-                                    .lineLimit(1)
-
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(Color(hex: 0x0A0805))
-                                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(GoldPalette.goldHairline, lineWidth: 0.6))
-                                    CachedAsyncImage(urlString: ch.logoUrl, contentMode: .fit) {
-                                        Text("B")
-                                            .font(.system(size: 11, weight: .heavy))
-                                            .foregroundColor(GoldPalette.goldPrimary.opacity(0.72))
-                                    }
-                                    .padding(2)
-                                }
-                                .frame(width: 26, height: 26)
-
-                                Text(ch.name)
-                                    .font(.system(size: 12.5, weight: (isActive || isHovered) ? .bold : .regular))
-                                    .foregroundColor(isActive ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldLight : GoldPalette.textGoldLight))
-                                    .lineLimit(nil)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 4)
-
-                                if ch.tvArchive {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(GoldPalette.goldPrimary)
-                                }
-                                if isFav {
-                                    Image(systemName: "star.fill")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(GoldPalette.goldBright)
-                                }
-                            }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                        }
-                        .onHover { hovering in
-                            hoveredChannelId = hovering ? ch.id : (hoveredChannelId == ch.id ? nil : hoveredChannelId)
-                        }
-                        .help("\(ch.num). \(ch.name)")
-                        .swipeActions(edge: .trailing) {
-                            Button {
-                                controller.toggleFavorite(FavoriteEntry(key: "live_\(ch.id)", section: .live, title: ch.name, streamUrl: ch.streamUrl, posterUrl: ch.logoUrl, itemId: ch.id))
-                            } label: {
-                                Label(isFav ? "Unfav" : "Fav", systemImage: isFav ? "star.slash" : "star.fill")
-                            }
-                            .tint(GoldPalette.goldPrimary)
-                        }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
-                        .listRowBackground(isActive ? Color(hex: 0x221A0B) : (isHovered ? Color(hex: 0x1A140B) : Color.clear))
-                        .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.3))
+                        channelRow(ch)
                     }
                     .onMove { from, to in
                         var list = visibleChannels
@@ -475,6 +408,77 @@ struct LiveView: View {
                 .environment(\.editMode, .constant(isReordering ? .active : .inactive))
             }
         }
+    }
+
+    private func channelRow(_ ch: LiveChannel) -> some View {
+        let isActive = activeChannel?.id == ch.id
+        let isHovered = hoveredChannelId == ch.id
+        let isFav = controller.isFavorite("live_\(ch.id)")
+        return Button {
+            if isActive {
+                controller.openLiveChannel(ch, queue: visibleChannels)
+            } else {
+                controller.loadChannelEpg(ch)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text("\(ch.num)")
+                    .font(.system(size: 11.5, weight: isActive ? .bold : .regular))
+                    .foregroundColor(isActive ? GoldPalette.goldBright : GoldPalette.textMuted)
+                    .frame(minWidth: 34, alignment: .leading)
+                    .lineLimit(1)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(hex: 0x0A0805))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(GoldPalette.goldHairline, lineWidth: 0.6))
+                    CachedAsyncImage(urlString: ch.logoUrl, contentMode: .fit) {
+                        Text("B")
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundColor(GoldPalette.goldPrimary.opacity(0.72))
+                    }
+                    .padding(2)
+                }
+                .frame(width: 26, height: 26)
+
+                Text(ch.name)
+                    .font(.system(size: 12.5, weight: (isActive || isHovered) ? .bold : .regular))
+                    .foregroundColor(isActive ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldHighlight : GoldPalette.textGoldLight))
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 4)
+
+                if ch.tvArchive {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 11))
+                        .foregroundColor(GoldPalette.goldPrimary)
+                }
+                if isFav {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(GoldPalette.goldBright)
+                }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .onHover { hovering in
+            hoveredChannelId = hovering ? ch.id : (hoveredChannelId == ch.id ? nil : hoveredChannelId)
+        }
+        .help("\(ch.num). \(ch.name)")
+        .swipeActions(edge: .trailing) {
+            Button {
+                controller.toggleFavorite(FavoriteEntry(key: "live_\(ch.id)", section: .live, title: ch.name, streamUrl: ch.streamUrl, posterUrl: ch.logoUrl, itemId: ch.id))
+            } label: {
+                Label(isFav ? "Unfav" : "Fav", systemImage: isFav ? "star.slash" : "star.fill")
+            }
+            .tint(GoldPalette.goldPrimary)
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
+        .listRowBackground(isActive ? Color(hex: 0x221A0B) : (isHovered ? Color(hex: 0x1A140B) : Color.clear))
+        .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.3))
     }
 
     private var bottomRightActionRow: some View {
