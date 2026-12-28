@@ -30,13 +30,17 @@ jobs:
       - name: Run BindaasBroPlayerCore unit tests
         run: swift test --package-path ios
 
+      - name: Install CocoaPods dependencies (MobileVLCKit)
+        working-directory: ios
+        run: pod install --repo-update
+
       - name: Build Release iphoneos app (unsigned)
         id: xcodebuild
         run: |
           set -o pipefail
           mkdir -p ios/build
           xcodebuild \
-            -project ios/BindaasBroPlayer.xcodeproj \
+            -workspace ios/BindaasBroPlayer.xcworkspace \
             -scheme BindaasBroPlayer \
             -configuration Release \
             -destination "generic/platform=iOS" \

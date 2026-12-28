@@ -24,7 +24,7 @@ public enum NetworkClient {
     public static let strictSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
-        cfg.timeoutIntervalForResource = 45
+        cfg.timeoutIntervalForResource = 60
         cfg.httpMaximumConnectionsPerHost = 12
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
@@ -34,7 +34,7 @@ public enum NetworkClient {
     public static let insecureIptvSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
-        cfg.timeoutIntervalForResource = 75
+        cfg.timeoutIntervalForResource = 180
         cfg.httpMaximumConnectionsPerHost = 16
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg, delegate: InsecureTlsSessionDelegate.shared, delegateQueue: nil)
@@ -75,7 +75,13 @@ public enum NetworkClient {
 
     /// Streaming headers matching Android ExoPlayer (PlayerController.kt) with exact Android OTTPlayer UA
     /// so IPTV panels accept the session without cache-busting or random Device-ID headers.
-    public static func buildStreamHeaders(settings: AppSettings) -> [String: String] {
+    public static func buildStreamHeaders(settings: AppSettings, forceCleanVlcUa: Bool = false) -> [String: String] {
+        if forceCleanVlcUa {
+            return [
+                "Accept": "*/*",
+                "User-Agent": "VLC/3.0.20 LibVLC/3.0.20"
+            ]
+        }
         var headers: [String: String] = ["Accept": "*/*"]
         if settings.useOttHeaders || settings.userAgent.hasPrefix("OTTPlayer") {
             headers["User-Agent"] = "OTTPlayer/4.0.2 (Android 13; arm64-v8a; SM-G990B)"

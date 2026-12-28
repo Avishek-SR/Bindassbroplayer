@@ -457,9 +457,10 @@ public struct ResumeEntry: Codable, Identifiable, Equatable, Hashable, Sendable 
 public struct AppSettings: Codable, Equatable, Sendable {
     public var userAgent: String
     public var useOttHeaders: Bool
-    /// iOS defaults to "m3u8" (HLS) because native AVPlayer requires HLS for live streams.
-    /// ".ts" is still selectable in Settings and supported via automatic fallback / external VLC.
+    /// Matches Android default ("ts") now that iOS uses a Hybrid AVPlayer + MobileVLCKit engine
+    /// for instant native MPEG-TS, HLS, MKV, AVI & Catchup playback.
     public var xtreamLiveFormat: String
+    public var liveFormatV353Migrated: Bool
     public var verifyBeforeSave: Bool
     public var allowInsecureTls: Bool
     public var aspectMode: Int          // 0 Fit, 1 Fill, 2 Zoom
@@ -478,7 +479,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hiddenVodCategoryIds: Set<String>
     public var hiddenSeriesCategoryIds: Set<String>
     public var liveChannelSort: Int     // 0 Default, 1 Number, 2 A-Z, 3 Z-A
-    /// 0 Internal AVPlayer, 1 Ask/Share, 2 VLC, 3 Infuse, 4 Outplayer
+    /// 0 Internal Hybrid (AVPlayer + VLC), 1 Ask/Share, 2 VLC, 3 Infuse, 4 Outplayer
     public var externalPlayerMode: Int
     public var autoUpdateMode: Int      // 0 Smart 24h, 1 Every Open, 2 Manual
     public var use24HourTime: Bool
@@ -490,7 +491,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         userAgent: String = AppConstants.defaultUserAgent,
         useOttHeaders: Bool = true,
-        xtreamLiveFormat: String = "m3u8",
+        xtreamLiveFormat: String = "ts",
+        liveFormatV353Migrated: Bool = true,
         verifyBeforeSave: Bool = true,
         allowInsecureTls: Bool = true,
         aspectMode: Int = 0,
@@ -520,6 +522,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.userAgent = userAgent
         self.useOttHeaders = useOttHeaders
         self.xtreamLiveFormat = xtreamLiveFormat
+        self.liveFormatV353Migrated = liveFormatV353Migrated
         self.verifyBeforeSave = verifyBeforeSave
         self.allowInsecureTls = allowInsecureTls
         self.aspectMode = aspectMode
@@ -552,7 +555,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let def = AppSettings()
         userAgent = (try? c.decode(String.self, forKey: .userAgent))?.nonEmptyOr(def.userAgent) ?? def.userAgent
         useOttHeaders = (try? c.decode(Bool.self, forKey: .useOttHeaders)) ?? def.useOttHeaders
-        xtreamLiveFormat = (try? c.decode(String.self, forKey: .xtreamLiveFormat))?.nonEmptyOr(def.xtreamLiveFormat) ?? def.xtreamLiveFormat
+        let migrated = (try? c.decode(Bool.self, forKey: .liveFormatV353Migrated)) ?? false
+        let decodedFmt = (try? c.decode(String.self, forKey: .xtreamLiveFormat))?.nonEmptyOr(def.xtreamLiveFormat) ?? def.xtreamLiveFormat
+        // One-time upgrade from pre-v3.5.3 AVPlayer-only default ("m3u8") to fast Android-parity ("ts")
+        xtreamLiveFormat = (!migrated && decodedFmt == "m3u8") ? "ts" : decodedFmt
+        liveFormatV353Migrated = true
         verifyBeforeSave = (try? c.decode(Bool.self, forKey: .verifyBeforeSave)) ?? def.verifyBeforeSave
         allowInsecureTls = (try? c.decode(Bool.self, forKey: .allowInsecureTls)) ?? def.allowInsecureTls
         aspectMode = (try? c.decode(Int.self, forKey: .aspectMode)) ?? def.aspectMode

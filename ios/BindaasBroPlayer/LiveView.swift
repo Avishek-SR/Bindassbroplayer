@@ -10,6 +10,12 @@ struct LiveView: View {
     @State private var nowEpochSec: Int64 = IstTimeHelper.nowEpochSec()
     @State private var previewLoadTask: Task<Void, Never>?
     @State private var lastScheduledChannelId: String = ""
+    @State private var previewFrame: CGRect = .zero
+    @State private var hoveredChannelId: String?
+    @State private var hoveredCategory: String?
+    @State private var isPreviewHovered: Bool = false
+    @State private var showPreviewBanner: Bool = false
+    @State private var previewBannerTask: Task<Void, Never>?
 
     private var selectedCategory: String {
         controller.selectedCategoryBySection[.live] ?? AppConstants.categoryAll
@@ -123,75 +129,113 @@ struct LiveView: View {
                 )
                 .ignoresSafeArea()
 
-                if controller.isLiveFullscreen {
-                    fullscreenLiveSurface(engine: engine)
-                } else {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            // LEFT HALF (1.04): Header Strip + Search Bar + Dual Columns
-                            VStack(spacing: 0) {
-                                headerStrip
-                                if showSearchBar { searchBar }
-                                Rectangle().fill(GoldPalette.goldHairline).frame(height: 1)
-                                HStack(spacing: 0) {
-                                    categoryListView.frame(width: catW)
-                                    Rectangle().fill(GoldPalette.goldHairline).frame(width: 1)
-                                    channelListView.frame(width: max(1, chW - 1))
-                                }
+                // Dual-column Live Browser remains mounted (just hidden when fullscreen) so List scroll & state survive.
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        // LEFT HALF (1.04): Header Strip + Search Bar + Dual Columns
+                        VStack(spacing: 0) {
+                            headerStrip
+                            if showSearchBar { searchBar }
+                            Rectangle().fill(GoldPalette.goldHairline).frame(height: 1)
+                            HStack(spacing: 0) {
+                                categoryListView.frame(width: catW)
+                                Rectangle().fill(GoldPalette.goldHairline).frame(width: 1)
+                                channelListView.frame(width: max(1, chW - 1))
                             }
-                            .frame(width: leftW)
-
-                            Rectangle().fill(GoldPalette.goldHairline).frame(width: 1)
-
-                            // RIGHT HALF (0.96): Top 16:9 Player + Metallic Divider + IST EPG + Favorite / Live Tv Search
-                            VStack(spacing: 0) {
-                                previewPlayerBox(engine: engine)
-                                    .aspectRatio(16/9, contentMode: .fit)
-                                    .padding(.horizontal, 8)
-                                    .padding(.top, 6)
-                                    .padding(.bottom, 4)
-
-                                Rectangle()
-                                    .fill(GoldPalette.goldMetallic)
-                                    .frame(height: 1.5)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-
-                                epgPanel
-                                    .padding(.horizontal, 12)
-                                    .frame(maxHeight: .infinity)
-
-                                bottomRightActionRow
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(hex: 0x100D08))
                         }
+                        .frame(width: leftW)
 
-                        // Exact Android Bottom Helper Footer
-                        HStack {
-                            Text("Hold & Drag Up/Down to Reorder Categories & Channels (Auto-Saved)")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(GoldPalette.textMuted)
-                                .lineLimit(1)
-                            Spacer(minLength: 10)
-                            Button {
-                                isReordering.toggle()
-                            } label: {
-                                Text(isReordering ? "Done" : "Reorder")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundColor(GoldPalette.goldBright)
-                            }
-                            Spacer().frame(width: 10)
-                            Text("Bindaas Bro Player • Gold")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(GoldPalette.goldPrimary)
-                                .lineLimit(1)
+                        Rectangle().fill(GoldPalette.goldHairline).frame(width: 1)
+
+                        // RIGHT HALF (0.96): Top 16:9 Player Slot + Metallic Divider + IST EPG + Favorite / Live Tv Search
+                        VStack(spacing: 0) {
+                            previewPlayerSlot
+                                .aspectRatio(16/9, contentMode: .fit)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 6)
+                                .padding(.bottom, 4)
+
+                            Rectangle()
+                                .fill(GoldPalette.goldMetallic)
+                                .frame(height: 1.5)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+
+                            epgPanel
+                                .padding(.horizontal, 12)
+                                .frame(maxHeight: .infinity)
+
+                            bottomRightActionRow
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 5)
-                        .background(Color(hex: 0x070608))
-                        .overlay(Rectangle().stroke(GoldPalette.goldHairline, lineWidth: 0.5))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(hex: 0x100D08))
                     }
+
+                    // Exact Android Bottom Helper Footer
+                    HStack {
+                        Text("Hold & Drag Up/Down to Reorder Categories & Channels (Auto-Saved)")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(GoldPalette.textMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 10)
+                        Button {
+                            isReordering.toggle()
+                        } label: {
+                            Text(isReordering ? "Done" : "Reorder")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(GoldPalette.goldBright)
+                        }
+                        Spacer().frame(width: 10)
+                        Text("Bindaas Bro Player • Gold")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(GoldPalette.goldPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: 0x070608))
+                    .overlay(Rectangle().stroke(GoldPalette.goldHairline, lineWidth: 0.5))
+                }
+                .opacity(controller.isLiveFullscreen ? 0 : 1)
+                .allowsHitTesting(!controller.isLiveFullscreen)
+
+                if controller.isLiveFullscreen {
+                    Color.black.ignoresSafeArea()
+                }
+
+                // SINGLE persistent player surface across preview <-> fullscreen (zero teardown or buffer loss).
+                if activeChannel != nil {
+                    let hasSlot = previewFrame.width > 10 && previewFrame.height > 10
+                    let targetW = controller.isLiveFullscreen ? geo.size.width : (hasSlot ? previewFrame.width : 1)
+                    let targetH = controller.isLiveFullscreen ? geo.size.height : (hasSlot ? previewFrame.height : 1)
+                    let targetX = controller.isLiveFullscreen ? geo.size.width / 2 : (hasSlot ? previewFrame.midX : -500)
+                    let targetY = controller.isLiveFullscreen ? geo.size.height / 2 : (hasSlot ? previewFrame.midY : -500)
+
+                    AvPlayerSurfaceView(engine: engine, aspectMode: controller.isLiveFullscreen ? aspectMode : .fit)
+                        .frame(width: targetW, height: targetH)
+                        .clipShape(RoundedRectangle(cornerRadius: controller.isLiveFullscreen ? 0 : 12, style: .continuous))
+                        .position(x: targetX, y: targetY)
+                        .opacity((controller.isLiveFullscreen || hasSlot) ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+
+                if controller.isLiveFullscreen {
+                    fullscreenLiveHudOverlay(engine: engine)
+                } else if activeChannel != nil, previewFrame.width > 10, previewFrame.height > 10 {
+                    previewOverlayControls(engine: engine)
+                        .frame(width: previewFrame.width, height: previewFrame.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(GoldPalette.goldPrimary.opacity(0.65), lineWidth: 1.2)
+                        )
+                        .position(x: previewFrame.midX, y: previewFrame.midY)
+                }
+            }
+            .coordinateSpace(name: "liveRoot")
+            .onPreferenceChange(LivePreviewFrameKey.self) { frame in
+                if frame.width > 1 && frame.height > 1 {
+                    previewFrame = frame
                 }
             }
         }
@@ -202,6 +246,8 @@ struct LiveView: View {
         .onDisappear {
             previewLoadTask?.cancel()
             previewLoadTask = nil
+            previewBannerTask?.cancel()
+            previewBannerTask = nil
         }
         .onChange(of: activeChannel?.id) { newId in
             guard let id = newId,
@@ -304,23 +350,16 @@ struct LiveView: View {
     }
 
     private func categoryRow(_ label: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let isHovered = hoveredCategory == label
+        return Button(action: action) {
             HStack(spacing: 6) {
-                if selected {
-                    MarqueeText(
-                        text: label,
-                        font: .system(size: 11.5, weight: .bold),
-                        color: GoldPalette.goldBright
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(label)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundColor(GoldPalette.textGoldLight)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                }
+                Text(label)
+                    .font(.system(size: 11.5, weight: (selected || isHovered) ? .bold : .regular))
+                    .foregroundColor(selected ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldLight : GoldPalette.textGoldLight))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
                 Text("\(count)")
                     .font(.system(size: 11.5, weight: selected ? .bold : .regular))
                     .foregroundColor(selected ? GoldPalette.goldBright : GoldPalette.textMuted)
@@ -331,9 +370,14 @@ struct LiveView: View {
                 }
             }
             .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
+        .onHover { hovering in
+            hoveredCategory = hovering ? label : (hoveredCategory == label ? nil : hoveredCategory)
+        }
+        .help(label)
         .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 8))
-        .listRowBackground(selected ? Color(hex: 0x1F1709) : Color.clear)
+        .listRowBackground(selected ? Color(hex: 0x1F1709) : (isHovered ? Color(hex: 0x19140A) : Color.clear))
         .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.3))
     }
 
@@ -351,6 +395,7 @@ struct LiveView: View {
                 List {
                     ForEach(visibleChannels) { ch in
                         let isActive = activeChannel?.id == ch.id
+                        let isHovered = hoveredChannelId == ch.id
                         let isFav = controller.isFavorite("live_\(ch.id)")
                         Button {
                             if isActive {
@@ -363,7 +408,8 @@ struct LiveView: View {
                                 Text("\(ch.num)")
                                     .font(.system(size: 11.5, weight: isActive ? .bold : .regular))
                                     .foregroundColor(isActive ? GoldPalette.goldBright : GoldPalette.textMuted)
-                                    .frame(width: 30, alignment: .leading)
+                                    .frame(minWidth: 34, alignment: .leading)
+                                    .lineLimit(1)
 
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 4)
@@ -378,21 +424,14 @@ struct LiveView: View {
                                 }
                                 .frame(width: 26, height: 26)
 
-                                if isActive {
-                                    MarqueeText(
-                                        text: ch.name,
-                                        font: .system(size: 12.5, weight: .bold),
-                                        color: GoldPalette.goldBright
-                                    )
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                } else {
-                                    Text(ch.name)
-                                        .font(.system(size: 12.5, weight: .regular))
-                                        .foregroundColor(GoldPalette.textGoldLight)
-                                        .lineLimit(2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 4)
-                                }
+                                Text(ch.name)
+                                    .font(.system(size: 12.5, weight: (isActive || isHovered) ? .bold : .regular))
+                                    .foregroundColor(isActive ? GoldPalette.goldBright : (isHovered ? GoldPalette.goldLight : GoldPalette.textGoldLight))
+                                    .lineLimit(nil)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+
+                                Spacer(minLength: 4)
 
                                 if ch.tvArchive {
                                     Image(systemName: "clock.arrow.circlepath")
@@ -406,7 +445,12 @@ struct LiveView: View {
                                 }
                             }
                             .padding(.vertical, 3)
+                            .contentShape(Rectangle())
                         }
+                        .onHover { hovering in
+                            hoveredChannelId = hovering ? ch.id : (hoveredChannelId == ch.id ? nil : hoveredChannelId)
+                        }
+                        .help("\(ch.num). \(ch.name)")
                         .swipeActions(edge: .trailing) {
                             Button {
                                 controller.toggleFavorite(FavoriteEntry(key: "live_\(ch.id)", section: .live, title: ch.name, streamUrl: ch.streamUrl, posterUrl: ch.logoUrl, itemId: ch.id))
@@ -416,7 +460,7 @@ struct LiveView: View {
                             .tint(GoldPalette.goldPrimary)
                         }
                         .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
-                        .listRowBackground(isActive ? Color(hex: 0x221A0B) : Color.clear)
+                        .listRowBackground(isActive ? Color(hex: 0x221A0B) : (isHovered ? Color(hex: 0x1A140B) : Color.clear))
                         .listRowSeparatorTint(GoldPalette.goldHairline.opacity(0.3))
                     }
                     .onMove { from, to in
@@ -473,47 +517,10 @@ struct LiveView: View {
         .padding(.vertical, 6)
     }
 
-    private func previewPlayerBox(engine: AvPlayerEngine) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+    private var previewPlayerSlot: some View {
+        ZStack {
             Color.black
-            if activeChannel != nil {
-                AvPlayerSurfaceView(engine: engine, aspectMode: .fit)
-                .onTapGesture {
-                    if let ch = activeChannel { controller.openLiveChannel(ch, queue: visibleChannels) }
-                }
-
-                if !engine.errorText.isEmpty {
-                    GoldNoSignalOverlay(
-                        channelTitle: activeChannel?.name ?? "",
-                        detailText: engine.errorText,
-                        hasFallback: !engine.fallbackUrl.isEmpty,
-                        compactMode: true,
-                        onRetry: { engine.retry(settings: controller.settings) },
-                        onSwitchFormat: { engine.switchFormat(settings: controller.settings) }
-                    )
-                } else {
-                    if engine.isBuffering {
-                        ProgressView().tint(GoldPalette.goldBright).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    Button {
-                        if let ch = activeChannel { controller.openLiveChannel(ch, queue: visibleChannels) }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("Fullscreen")
-                                .font(.system(size: 11, weight: .bold))
-                        }
-                        .foregroundColor(GoldPalette.goldBright)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.68))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(GoldPalette.goldPrimary.opacity(0.6), lineWidth: 0.8))
-                    }
-                    .padding(8)
-                }
-            } else {
+            if activeChannel == nil {
                 Text("Select a channel to watch live")
                     .font(.system(size: 13))
                     .foregroundColor(GoldPalette.textMuted)
@@ -521,41 +528,122 @@ struct LiveView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(GoldPalette.goldPrimary.opacity(0.65), lineWidth: 1.2))
+        .background(
+            GeometryReader { pGeo in
+                Color.clear.preference(key: LivePreviewFrameKey.self, value: pGeo.frame(in: .named("liveRoot")))
+            }
+        )
     }
 
-    private func fullscreenLiveSurface(engine: AvPlayerEngine) -> some View {
+    private func previewOverlayControls(engine: AvPlayerEngine) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if let ch = activeChannel { controller.openLiveChannel(ch, queue: visibleChannels) }
+                }
+
+            if let ch = activeChannel,
+               (isPreviewHovered || showPreviewBanner || engine.isBuffering),
+               engine.errorText.isEmpty {
+                VStack {
+                    HStack(spacing: 8) {
+                        Text("#\(ch.num)")
+                            .font(.system(size: 10.5, weight: .heavy))
+                            .foregroundColor(GoldPalette.textOnGold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(GoldPalette.goldBright)
+                            .clipShape(Capsule())
+                        Text(ch.name)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(GoldPalette.goldBright)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                        if !ch.categoryName.isEmpty {
+                            Text(ch.categoryName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(GoldPalette.textGoldLight)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.76))
+                    .overlay(Rectangle().fill(GoldPalette.goldPrimary.opacity(0.45)).frame(height: 0.8), alignment: .bottom)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
+
+            if !engine.errorText.isEmpty {
+                GoldNoSignalOverlay(
+                    channelTitle: activeChannel?.name ?? "",
+                    detailText: engine.errorText,
+                    hasFallback: !engine.fallbackUrl.isEmpty,
+                    compactMode: true,
+                    onRetry: { engine.retry(settings: controller.settings) },
+                    onSwitchFormat: { engine.switchFormat(settings: controller.settings) }
+                )
+            } else {
+                if engine.isBuffering {
+                    ProgressView().tint(GoldPalette.goldBright).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                }
+                Button {
+                    if let ch = activeChannel { controller.openLiveChannel(ch, queue: visibleChannels) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Fullscreen")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundColor(GoldPalette.goldBright)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.68))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(GoldPalette.goldPrimary.opacity(0.6), lineWidth: 0.8))
+                }
+                .padding(8)
+            }
+        }
+        .onHover { hovering in
+            isPreviewHovered = hovering
+        }
+    }
+
+    private func fullscreenLiveHudOverlay(engine: AvPlayerEngine) -> some View {
         let ch = activeChannel
         let q = visibleChannels
         let qIdx = ch.flatMap { c in q.firstIndex(where: { $0.id == c.id }) } ?? 0
-        return ZStack {
-            Color.black.ignoresSafeArea()
-            AvPlayerSurfaceView(engine: engine, aspectMode: aspectMode)
-            .ignoresSafeArea()
-
-            FullscreenPlayerHudOverlay(
-                title: ch?.name ?? "Live TV",
-                subtitle: ch?.categoryName ?? "Live Stream",
-                isLive: true,
-                favKey: ch.map { "live_\($0.id)" } ?? "live_preview",
-                posterUrl: ch?.logoUrl ?? "",
-                section: .live,
-                channelQueue: q,
-                currentQueueIndex: qIdx,
-                engine: engine,
-                aspectMode: aspectMode,
-                onToggleAspect: {
-                    aspectMode = VideoAspectMode(rawValue: (aspectMode.rawValue + 1) % 3) ?? .fit
-                },
-                onZapChannel: { delta in
-                    guard !q.isEmpty else { return }
-                    let nextIdx = ((qIdx + delta) % q.count + q.count) % q.count
-                    let nextCh = q[nextIdx]
-                    controller.loadChannelEpg(nextCh)
-                    loadPreview(nextCh, engine: engine, immediate: true)
-                },
-                onExitFullscreen: { controller.isLiveFullscreen = false }
-            )
-        }
+        return FullscreenPlayerHudOverlay(
+            title: ch?.name ?? "Live TV",
+            subtitle: ch?.categoryName ?? "Live Stream",
+            isLive: true,
+            favKey: ch.map { "live_\($0.id)" } ?? "live_preview",
+            posterUrl: ch?.logoUrl ?? "",
+            section: .live,
+            channelQueue: q,
+            currentQueueIndex: qIdx,
+            engine: engine,
+            aspectMode: aspectMode,
+            onToggleAspect: {
+                aspectMode = VideoAspectMode(rawValue: (aspectMode.rawValue + 1) % 3) ?? .fit
+            },
+            onZapChannel: { delta in
+                guard !q.isEmpty else { return }
+                let nextIdx = ((qIdx + delta) % q.count + q.count) % q.count
+                let nextCh = q[nextIdx]
+                controller.selectedLiveChannelId = nextCh.id
+                controller.loadChannelEpg(nextCh)
+                loadPreview(nextCh, engine: engine, immediate: true)
+            },
+            onExitFullscreen: { controller.isLiveFullscreen = false }
+        )
     }
 
     private var epgPanel: some View {
@@ -564,13 +652,13 @@ struct LiveView: View {
 
         return VStack(alignment: .leading, spacing: 5) {
             if let ch = activeChannel {
-                HStack {
-                    MarqueeText(
-                        text: "\(ch.num). \(ch.name)",
-                        font: .system(size: 14.5, weight: .bold),
-                        color: GoldPalette.goldBright
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(ch.num). \(ch.name)")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundColor(GoldPalette.goldBright)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(IstTimeHelper.formatCurrentIstClock(use24Hour: controller.settings.use24HourTime))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(GoldPalette.goldPrimary)
@@ -651,25 +739,28 @@ struct LiveView: View {
         }
     }
 
+    private func triggerPreviewBanner() {
+        previewBannerTask?.cancel()
+        showPreviewBanner = true
+        previewBannerTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            showPreviewBanner = false
+        }
+    }
+
     private func loadPreview(_ ch: LiveChannel, engine: AvPlayerEngine, immediate: Bool = false) {
         lastScheduledChannelId = ch.id
-        let preferredUrl: String
-        let fallbackUrl: String
-        if controller.settings.xtreamLiveFormat == "m3u8" && ch.streamUrl.lowercased().hasSuffix(".ts") {
-            preferredUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
-            fallbackUrl = ch.streamUrl
-        } else if controller.settings.xtreamLiveFormat == "ts" && ch.streamUrl.lowercased().hasSuffix(".m3u8") {
-            preferredUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
-            fallbackUrl = ch.streamUrl
-        } else {
-            preferredUrl = ch.streamUrl
-            fallbackUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
-        }
+        let resolved = OrderHelpers.resolveLiveUrls(
+            streamUrl: ch.streamUrl,
+            preferredFormat: controller.settings.xtreamLiveFormat
+        )
         if controller.selectedLiveChannelId != ch.id {
             controller.loadChannelEpg(ch)
         }
+        triggerPreviewBanner()
 
-        let alreadySame = (engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)) && engine.hasActiveItem
+        let alreadySame = (engine.currentUrl == resolved.primary || (!resolved.fallback.isEmpty && engine.currentUrl == resolved.fallback)) && engine.hasActiveItem
         if alreadySame && engine.errorText.isEmpty {
             previewLoadTask?.cancel()
             engine.play()
@@ -678,17 +769,26 @@ struct LiveView: View {
 
         previewLoadTask?.cancel()
         if immediate {
-            engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: controller.settings)
+            engine.load(urlString: resolved.primary, fallback: resolved.fallback, isLive: true, settings: controller.settings)
         } else {
-            // Debounce category/channel taps (matches Android LiveScreen.kt 200ms delay) so rapid zapping
-            // never floods single-connection IPTV panels or locks up playback.
+            // Brief 120ms debounce prevents rapid category/channel zapping from flooding single-connection IPTV panels.
             engine.prepareForChannelSwitch()
             let settingsSnapshot = controller.settings
             previewLoadTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000)
                 guard !Task.isCancelled else { return }
-                engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: settingsSnapshot)
+                engine.load(urlString: resolved.primary, fallback: resolved.fallback, isLive: true, settings: settingsSnapshot)
             }
+        }
+    }
+}
+
+private struct LivePreviewFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 1 && next.height > 1 {
+            value = next
         }
     }
 }

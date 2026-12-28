@@ -40,7 +40,10 @@ struct GoldNoSignalOverlay: View {
                     Text(channelTitle)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(GoldPalette.textGoldLight)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 380)
                 }
 
                 Text(detailText.nonEmptyOr("Stream offline or unreachable right now"))
@@ -184,21 +187,24 @@ struct PlayerView: View {
         guard !q.isEmpty else { return }
         let nextIdx = ((activeReq.currentQueueIndex + delta) % q.count + q.count) % q.count
         let ch = q[nextIdx]
-        let alt = OrderHelpers.toggleLiveExtension(ch.streamUrl)
+        let resolved = OrderHelpers.resolveLiveUrls(
+            streamUrl: ch.streamUrl,
+            preferredFormat: controller.settings.xtreamLiveFormat
+        )
         activeReq = PlaybackRequest(
             key: "live_\(ch.id)",
             title: ch.name,
             subtitle: ch.categoryName,
             section: .live,
-            streamUrl: ch.streamUrl,
-            fallbackUrl: alt,
+            streamUrl: resolved.primary,
+            fallbackUrl: resolved.fallback,
             posterUrl: ch.logoUrl,
             isLive: true,
             channelQueue: q,
             currentQueueIndex: nextIdx
         )
         controller.loadChannelEpg(ch)
-        engine.load(urlString: ch.streamUrl, fallback: alt, isLive: true, settings: controller.settings, forceReload: true)
+        engine.load(urlString: resolved.primary, fallback: resolved.fallback, isLive: true, settings: controller.settings, forceReload: true)
     }
 
     private func exitPlayer() {
@@ -235,6 +241,9 @@ struct FullscreenPlayerHudOverlay: View {
     @State private var lastInteraction = Date()
     @State private var seekSliderValue: Double = 0
     @State private var isSeeking = false
+    @State private var isTitleHovered = false
+    @State private var showExpandedTitle = false
+    @State private var hoveredDrawerKey: String?
 
     @State private var gestureKind: GestureKind = .none
     @State private var gestureValue: Double = 0.5
@@ -370,6 +379,17 @@ struct FullscreenPlayerHudOverlay: View {
                                     .foregroundColor(GoldPalette.textMuted)
                                     .lineLimit(1)
                             }
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                isTitleHovered = hovering
+                            }
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    showExpandedTitle.toggle()
+                                }
+                                lastInteraction = Date()
+                            }
+                            .help(title)
 
                             Spacer(minLength: 6)
 
@@ -452,6 +472,28 @@ struct FullscreenPlayerHudOverlay: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.top, 12)
+
+                        if isTitleHovered || showExpandedTitle {
+                            HStack(spacing: 8) {
+                                Image(systemName: "tv")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(GoldPalette.goldBright)
+                                Text(title)
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(GoldPalette.goldBright)
+                                    .lineLimit(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color(hex: 0x0E0B07, alpha: 0.92))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(GoldPalette.goldBright.opacity(0.65), lineWidth: 1))
+                            .padding(.horizontal, 14)
+                            .transition(.opacity)
+                        }
 
                         Spacer()
 
@@ -683,13 +725,16 @@ struct FullscreenPlayerHudOverlay: View {
     }
 
     private func drawerRow(title: String, subtitle: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let isHovered = hoveredDrawerKey == title
+        return Button(action: action) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: selected ? .bold : .medium))
-                        .foregroundColor(selected ? GoldPalette.textOnGold : GoldPalette.textGoldLight)
-                        .lineLimit(1)
+                        .foregroundColor(selected ? GoldPalette.textOnGold : (isHovered ? GoldPalette.goldBright : GoldPalette.textGoldLight))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.system(size: 10.5))
@@ -706,9 +751,13 @@ struct FullscreenPlayerHudOverlay: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(selected ? GoldPalette.goldSelectedPill : GoldPalette.goldTile)
+            .background(selected ? GoldPalette.goldSelectedPill : (isHovered ? GoldPalette.goldHeroTile : GoldPalette.goldTile))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
+        .onHover { hovering in
+            hoveredDrawerKey = hovering ? title : (hoveredDrawerKey == title ? nil : hoveredDrawerKey)
+        }
+        .help(title)
         .buttonStyle(GoldPressButtonStyle())
     }
 

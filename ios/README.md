@@ -7,18 +7,18 @@ Native iPhone & iPad companion app matching the Android TV / Mobile **Bindaas Br
 - **Native SwiftUI App (`BindaasBroPlayer/`)**:
   - **Keychain-bound Identity (`DeviceIdentityManager.swift`)**: Persists deterministic device seed in the iOS Keychain (`AfterFirstUnlockThisDeviceOnly`, non-syncable) so MAC & 6-digit Device Key survive reinstalls on the same iPhone/iPad.
   - **Adaptive Portrait & Landscape UI**: Works on iPhone portrait, iPhone landscape, and iPad with safe-area support (Dynamic Island / notch).
-  - **AVPlayer Streaming Engine (`PlayerEngine.swift`)**: Native HLS (`.m3u8`) / MP4 / MOV / M4V playback with OTTPlayer/custom HTTP headers, automatic `.ts` ↔ `.m3u8` fallback, continuous Live TV preview ↔ fullscreen handoff, Picture-in-Picture (`AVPictureInPictureController`), AirPlay (`AVRoutePickerView`), Audio/Subtitle/Bitrate track pickers, brightness (left swipe) & volume (right swipe) gestures, and gold **NO SIGNAL** overlay.
-  - **External Player Handoff**: Supports opening `.ts`, `.mkv`, `.avi`, `rtmp://`, `rtsp://` streams directly in **VLC for Mobile**, **Infuse**, or **Outplayer**.
+  - **Hybrid Native Streaming Engine (`PlayerEngine.swift` + `LocalStreamProxy.swift`)**: Combines hardware-accelerated **AVPlayer** (HLS `.m3u8` / `.mp4` / `.mov`) with embedded **MobileVLCKit** (raw MPEG-TS `.ts`, `.mkv`, `.avi`, `.flv`, `.wmv`, `.divx`, AC3/DTS) behind one unified in-app surface, with OTTPlayer/custom HTTP headers, automatic `.ts` ↔ `.m3u8` recovery, continuous Live TV preview ↔ fullscreen handoff, Picture-in-Picture (`AVPictureInPictureController`), AirPlay (`AVRoutePickerView`), Audio/Subtitle/Bitrate track pickers, brightness (left swipe) & volume (right swipe) gestures, and gold **NO SIGNAL** overlay.
+  - **External Player Handoff**: Optionally opens streams directly in **VLC for Mobile**, **Infuse**, or **Outplayer**.
   - **Background Offline Downloads (`DownloadManager.swift`)**: Uses `URLSessionConfiguration.background` and stores files under `Documents/BindaasBroPlayer/` (visible in the iOS **Files** app via `UIFileSharingEnabled`).
   - **Offline QR Code (`QrCodeView.swift`)**: Native `CoreImage.CIQRCodeGenerator` replacing ZXing.
   - **Full Feature Parity**: Bundled `demo_playlist.m3u` onboarding (auto-removed after first real playlist), Glassico Playlist Studio (round profile cards with Connect/Edit/Delete modal, M3U/Xtream/Batch/File `.fileImporter`), 7-day IST Catchup, Live TV drag reordering (`Reorder` mode), Movies/Series sorting/layout/search, VOD/Series rich hero overlays, Episode search & reverse sort, Season/All batch download, Cast gallery & cross-library person search, Parental Control (PIN `0000`, auto-lock 18+, hide 18+, custom category locks), Notifications, Support Contact (Telegram/WhatsApp/Email), and all 20 Settings tiles.
 
 ## iOS Platform Differences vs Android
-1. **Default Live Stream Format**: Defaults to `.m3u8` (HLS) on iOS because `AVPlayer` decodes HLS natively with hardware acceleration (`.ts` falls back to `.m3u8` automatically, or opens in VLC/Infuse).
+1. **Default Live Stream Format**: Defaults to `.ts` (matching Android) because MPEG-TS starts instantly over `MobileVLCKit` or local TS-to-HLS bridging without stateful server-side HLS stalls, and automatically falls back to `.m3u8` when needed.
 2. **Self-Updating**: Android's `ApkUpdateService` (`.apk` sideloading) is prohibited on iOS. `PanelApiClient.fetchLatestIosUpdate()` ignores `.apk` update entries and only surfaces updates if iOS fields (`ios_version_code`, `ios_app_store_url`/`ios_download_url`) are returned by the backend.
 3. **No Programmatic App Exit**: Per Apple HIG, the Android `EXIT` tile is replaced with **Sync Cloud**.
 4. **TLS Separation**: `PanelApiClient` strictly validates TLS against `https://broplayer.online`, while user-added self-signed HTTPS IPTV panels remain supported via `allowInsecureTls`.
-5. **Optional VLCKit Upgrade**: To play raw `.ts` / `.mkv` / `.avi` / `rtmp://` / `rtsp://` *inside* the app without launching VLC for Mobile, add `MobileVLCKit` via CocoaPods or Swift Package Manager and bridge it behind `AvPlayerEngine`.
+5. **Embedded MobileVLCKit Support**: `Podfile` integrates `MobileVLCKit` (`3.6.0`) directly into `AvPlayerEngine` behind `#if canImport(MobileVLCKit)` so raw `.ts`, `.mkv`, `.avi`, `.flv`, and `.divx` streams play *inside* the app without switching apps.
 
 ## Building & Running in Xcode
 This macOS workspace currently has Command Line Tools only (no full `Xcode.app`). To run on an iPhone, iPad, or iOS Simulator:

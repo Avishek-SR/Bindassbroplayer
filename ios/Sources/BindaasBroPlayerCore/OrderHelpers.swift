@@ -29,14 +29,59 @@ public enum OrderHelpers {
         }.map(\.element)
     }
 
+    private static let bareXtreamLiveRegex = try! NSRegularExpression(
+        pattern: "^/live/[^/]+/[^/]+/\\d+$",
+        options: [.caseInsensitive]
+    )
+
+    private static func isBareXtreamLivePath(_ path: String) -> Bool {
+        let range = NSRange(path.startIndex..<path.endIndex, in: path)
+        return bareXtreamLiveRegex.firstMatch(in: path, options: [], range: range) != nil
+    }
+
     public static func toggleLiveExtension(_ url: String) -> String {
-        let low = url.lowercased()
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if var comps = URLComponents(string: trimmed) {
+            let path = comps.path
+            let lowPath = path.lowercased()
+            if lowPath.hasSuffix(".ts") {
+                comps.path = String(path.dropLast(3)) + ".m3u8"
+                return comps.string ?? ""
+            } else if lowPath.hasSuffix(".m2ts") {
+                comps.path = String(path.dropLast(5)) + ".m3u8"
+                return comps.string ?? ""
+            } else if lowPath.hasSuffix(".m3u8") {
+                comps.path = String(path.dropLast(5)) + ".ts"
+                return comps.string ?? ""
+            }
+            if isBareXtreamLivePath(path) {
+                comps.path = path + ".m3u8"
+                return comps.string ?? ""
+            }
+        }
+        let low = trimmed.lowercased()
         if low.hasSuffix(".ts") {
-            return String(url.dropLast(3)) + ".m3u8"
+            return String(trimmed.dropLast(3)) + ".m3u8"
         } else if low.hasSuffix(".m3u8") {
-            return String(url.dropLast(5)) + ".ts"
+            return String(trimmed.dropLast(5)) + ".ts"
         }
         return ""
+    }
+
+    public static func resolveLiveUrls(streamUrl: String, preferredFormat: String) -> (primary: String, fallback: String) {
+        let trimmed = streamUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ("", "") }
+        let alt = toggleLiveExtension(trimmed)
+        let pathLow = (URLComponents(string: trimmed)?.path ?? trimmed).lowercased()
+        let fmt = preferredFormat.lowercased()
+        if fmt == "m3u8" && (pathLow.hasSuffix(".ts") || pathLow.hasSuffix(".m2ts") || isBareXtreamLivePath(pathLow)) && !alt.isEmpty {
+            return (alt, trimmed)
+        }
+        if fmt == "ts" && pathLow.hasSuffix(".m3u8") && !alt.isEmpty {
+            return (alt, trimmed)
+        }
+        return (trimmed, alt)
     }
 
     public static func guessExtFromUrl(_ url: String) -> String {
@@ -105,16 +150,37 @@ public enum OrderHelpers {
 
     public static func isLikelyNativeAvPlayerFormat(_ url: String) -> Bool {
         let clean = url.split(separator: "?", maxSplits: 1).first.map(String.init)?.lowercased() ?? url.lowercased()
-        if clean.hasSuffix(".mkv") || clean.hasSuffix(".avi") || clean.hasSuffix(".wmv") || clean.hasSuffix(".flv") {
+        if clean.hasSuffix(".mkv") || clean.hasSuffix(".avi") || clean.hasSuffix(".wmv") || clean.hasSuffix(".flv") || clean.hasSuffix(".webm") || clean.hasSuffix(".divx") {
             return false
         }
-        if clean.hasPrefix("rtmp://") || clean.hasPrefix("rtsp://") {
+        if clean.hasPrefix("rtmp://") || clean.hasPrefix("rtsp://") || clean.hasPrefix("udp://") || clean.hasPrefix("rtp://") || clean.hasPrefix("mms://") {
             return false
         }
         if clean.hasSuffix(".ts") || clean.hasSuffix(".m2ts") {
             return false
         }
         return true
+    }
+
+    public static func shouldPreferVlcEngine(for url: String) -> Bool {
+        let low = url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if low.hasPrefix("rtmp://") || low.hasPrefix("rtsp://") || low.hasPrefix("udp://") || low.hasPrefix("rtp://") || low.hasPrefix("mms://") {
+            return true
+        }
+        if low.contains("timeshift.php") {
+            return true
+        }
+        let pathLow = (URLComponents(string: low)?.path ?? low.split(separator: "?", maxSplits: 1).first.map(String.init) ?? low).lowercased()
+        let vlcExts = [".ts", ".m2ts", ".mkv", ".avi", ".wmv", ".flv", ".divx", ".webm", ".vob", ".mpg", ".mpeg", ".3gp", ".asf"]
+        if vlcExts.contains(where: { pathLow.hasSuffix($0) }) {
+            return true
+        }
+        let avNativeExts = [".m3u8", ".mp4", ".m4v", ".mov", ".mp3", ".aac", ".m4a"]
+        if avNativeExts.contains(where: { pathLow.hasSuffix($0) }) {
+            return false
+        }
+        // Extensionless live/VOD HTTP URLs (e.g. /live/u/p/123 or /play/token) are often raw MPEG-TS/MKV
+        return !low.hasPrefix("file://")
     }
 
     public static func externalPlayerUrl(mode: Int, streamUrl: String, title: String) -> URL? {

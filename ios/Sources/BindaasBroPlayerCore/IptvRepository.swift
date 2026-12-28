@@ -61,7 +61,7 @@ public final class IptvRepository: @unchecked Sendable {
 
                     let si = root["server_info"] as? [String: Any]
                     let serverTz = jsonString(si?["timezone"]).nonEmptyOr("UTC")
-                    let liveFmt = settings.xtreamLiveFormat.nonEmptyOr("m3u8")
+                    let liveFmt = settings.xtreamLiveFormat.nonEmptyOr("ts")
 
                     var updated = draft
                     updated.type = .xtream
@@ -212,7 +212,7 @@ public final class IptvRepository: @unchecked Sendable {
         let u = xt.username.urlQueryEncoded
         let p = xt.password.urlQueryEncoded
         let apiBase = "\(xt.serverUrl)/player_api.php?username=\(u)&password=\(p)"
-        let liveExt = settings.xtreamLiveFormat.nonEmptyOr("m3u8")
+        let liveExt = settings.xtreamLiveFormat.nonEmptyOr("ts")
 
         // Throttled 2-by-2 so IPTV panels don't rate-limit (HTTP 429)
         async let liveCatsTask = fetchCategories(url: "\(apiBase)&action=get_live_categories", settings: settings)

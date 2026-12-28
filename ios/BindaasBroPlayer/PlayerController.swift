@@ -1055,13 +1055,17 @@ final class PlayerController: ObservableObject {
         }
         let idx = max(0, queue.firstIndex(where: { $0.id == channel.id }) ?? 0)
         selectedLiveChannelId = channel.id
+        let resolved = OrderHelpers.resolveLiveUrls(
+            streamUrl: channel.streamUrl,
+            preferredFormat: settings.xtreamLiveFormat
+        )
         let req = PlaybackRequest(
             key: "live_\(channel.id)",
             title: channel.name,
             subtitle: channel.categoryName,
             section: .live,
-            streamUrl: channel.streamUrl,
-            fallbackUrl: OrderHelpers.toggleLiveExtension(channel.streamUrl),
+            streamUrl: resolved.primary,
+            fallbackUrl: resolved.fallback,
             posterUrl: channel.logoUrl,
             isLive: true,
             channelQueue: queue,
@@ -1205,17 +1209,26 @@ final class PlayerController: ObservableObject {
     }
 
     func openResumeItem(_ entry: ResumeEntry) {
+        let isLive = entry.section == .live
+        let liveQueue = isLive ? content.liveChannels : []
+        let resolved: (primary: String, fallback: String) = isLive
+            ? OrderHelpers.resolveLiveUrls(streamUrl: entry.streamUrl, preferredFormat: settings.xtreamLiveFormat)
+            : (entry.streamUrl, "")
+        let matchedIdx = isLive
+            ? (liveQueue.firstIndex(where: { $0.streamUrl == entry.streamUrl || "live_\($0.id)" == entry.key }) ?? 0)
+            : 0
         let req = PlaybackRequest(
             key: entry.key,
             title: entry.title,
             subtitle: entry.subtitle,
             section: entry.section,
-            streamUrl: entry.streamUrl,
-            fallbackUrl: entry.section == .live ? OrderHelpers.toggleLiveExtension(entry.streamUrl) : "",
+            streamUrl: resolved.primary,
+            fallbackUrl: resolved.fallback,
             posterUrl: entry.posterUrl,
-            isLive: entry.section == .live,
-            startPositionMs: entry.section == .live ? 0 : entry.positionMs,
-            channelQueue: entry.section == .live ? content.liveChannels : []
+            isLive: isLive,
+            startPositionMs: isLive ? 0 : entry.positionMs,
+            channelQueue: liveQueue,
+            currentQueueIndex: matchedIdx
         )
         launchPlaybackOrExternal(req)
     }

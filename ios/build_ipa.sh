@@ -20,17 +20,35 @@ fi
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
+if [ -f "$SCRIPT_DIR/Podfile" ] && command -v pod >/dev/null 2>&1; then
+  echo "Installing CocoaPods dependencies (MobileVLCKit)..."
+  (cd "$SCRIPT_DIR" && pod install)
+fi
+
 echo "Building $SCHEME (Release, iphoneos, unsigned)..."
-xcodebuild \
-  -project "$PROJECT" \
-  -scheme "$SCHEME" \
-  -configuration Release \
-  -destination "generic/platform=iOS" \
-  -derivedDataPath "$BUILD_DIR/DerivedData" \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGN_IDENTITY="" \
-  clean build
+if [ -d "$SCRIPT_DIR/BindaasBroPlayer.xcworkspace" ]; then
+  xcodebuild \
+    -workspace "$SCRIPT_DIR/BindaasBroPlayer.xcworkspace" \
+    -scheme "$SCHEME" \
+    -configuration Release \
+    -destination "generic/platform=iOS" \
+    -derivedDataPath "$BUILD_DIR/DerivedData" \
+    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGNING_IDENTITY="" \
+    clean build
+else
+  xcodebuild \
+    -project "$PROJECT" \
+    -scheme "$SCHEME" \
+    -configuration Release \
+    -destination "generic/platform=iOS" \
+    -derivedDataPath "$BUILD_DIR/DerivedData" \
+    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGNING_IDENTITY="" \
+    clean build
+fi
 
 APP_PATH="$BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/BindaasBroPlayer.app"
 if [ ! -d "$APP_PATH" ]; then
