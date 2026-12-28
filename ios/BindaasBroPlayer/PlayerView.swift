@@ -360,10 +360,11 @@ struct FullscreenPlayerHudOverlay: View {
                             .buttonStyle(GoldPressButtonStyle())
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(title)
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundColor(GoldPalette.goldBright)
-                                    .lineLimit(1)
+                                MarqueeText(
+                                    text: title,
+                                    font: .system(size: 15, weight: .bold),
+                                    color: GoldPalette.goldBright
+                                )
                                 Text("\(subtitle) • Swipe L: Bright | R: Vol")
                                     .font(.system(size: 11))
                                     .foregroundColor(GoldPalette.textMuted)

@@ -166,3 +166,77 @@ struct GoldPressButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+
+/// Smooth horizontally scrolling marquee text used when long channel/category names overflow.
+/// Stays static & left-aligned whenever the text fits comfortably within its container.
+struct MarqueeText: View {
+    let text: String
+    var font: Font = .system(size: 12.5, weight: .bold)
+    var color: Color = GoldPalette.goldBright
+    var speedPointsPerSec: Double = 36
+
+    @State private var textWidth: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
+    @State private var offsetX: CGFloat = 0
+    @State private var animTask: Task<Void, Never>?
+
+    var body: some View {
+        GeometryReader { geo in
+            let availW = geo.size.width
+            ZStack(alignment: .leading) {
+                Text(text)
+                    .font(font)
+                    .foregroundColor(color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(
+                        GeometryReader { tg in
+                            Color.clear
+                                .onAppear { updateWidths(textW: tg.size.width, boxW: availW) }
+                                .onChange(of: tg.size.width) { w in updateWidths(textW: w, boxW: availW) }
+                                .onChange(of: availW) { w in updateWidths(textW: tg.size.width, boxW: w) }
+                        }
+                    )
+                    .offset(x: offsetX)
+            }
+            .frame(width: availW, height: geo.size.height, alignment: .leading)
+            .clipped()
+            .onChange(of: text) { _ in
+                offsetX = 0
+                restartIfNeeded()
+            }
+            .onDisappear {
+                animTask?.cancel()
+                animTask = nil
+            }
+        }
+        .frame(height: 20)
+    }
+
+    private func updateWidths(textW: CGFloat, boxW: CGFloat) {
+        textWidth = textW
+        containerWidth = boxW
+        restartIfNeeded()
+    }
+
+    private func restartIfNeeded() {
+        animTask?.cancel()
+        offsetX = 0
+        let overflow = textWidth - containerWidth
+        guard overflow > 4, containerWidth > 0 else { return }
+        let travel = overflow + 18
+        let duration = max(1.8, Double(travel) / speedPointsPerSec)
+        animTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.linear(duration: duration)) {
+                    offsetX = -travel
+                }
+                try? await Task.sleep(nanoseconds: UInt64((duration + 1.0) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                offsetX = 0
+            }
+        }
+    }
+}

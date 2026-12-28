@@ -78,8 +78,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     private var triedAutoFallback = false
     private var liveAutoRetries = 0
     private var triedDirectBypass = false
+    private var didRebindVideoForItem = false
     private var retryResetTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var videoRebindTask: Task<Void, Never>?
     private var primaryAttemptError: String = ""
     nonisolated(unsafe) private var proxySessionId: String = ""
     nonisolated(unsafe) private var timeObserver: Any?
@@ -169,6 +171,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startupWatchdogTask?.cancel()
         reconnectTask?.cancel()
         retryResetTask?.cancel()
+        videoRebindTask?.cancel()
+        didRebindVideoForItem = false
         userPaused = false
         self.isLive = isLive
         self.currentUrl = trimmed
@@ -233,6 +237,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startupWatchdogTask?.cancel()
         reconnectTask?.cancel()
         retryResetTask?.cancel()
+        videoRebindTask?.cancel()
+        didRebindVideoForItem = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         if !proxySessionId.isEmpty {
@@ -295,6 +301,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startupWatchdogTask?.cancel()
         reconnectTask?.cancel()
         retryResetTask?.cancel()
+        videoRebindTask?.cancel()
+        didRebindVideoForItem = false
         userPaused = false
         statusObserver = nil
         if let endObs = endObserver {
@@ -428,6 +436,20 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     self.isPlaying = true
                     self.isBuffering = false
                     self.errorText = ""
+                    // Guard against iOS audio-only black screen after rapid channel switches
+                    if !self.didRebindVideoForItem {
+                        self.videoRebindTask?.cancel()
+                        self.videoRebindTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, let self = self, self.isPlaying, !self.didRebindVideoForItem,
+                                  let layer = self.attachedLayer else { return }
+                            if !layer.isReadyForDisplay {
+                                self.didRebindVideoForItem = true
+                                layer.player = nil
+                                layer.player = self.player
+                            }
+                        }
+                    }
                     if self.isLive && self.liveAutoRetries > 0 {
                         self.retryResetTask?.cancel()
                         self.retryResetTask = Task { @MainActor [weak self] in
@@ -486,19 +508,32 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     let baseMsg = itm.error?.localizedDescription ?? "Stream unreachable"
                     let detailed = self.diagnosticMessage(for: itm, base: baseMsg)
                     let ext = URL(string: self.currentUrl)?.pathExtension.uppercased() ?? "STREAM"
-                    if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
-                        self.primaryAttemptError = "\(ext): \(detailed)"
-                        let nextUrl = self.fallbackUrl
-                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
+                    // Auto-retry transient connect failures once (fixes "first NO SIGNAL, Retry works")
+                    if self.isLive && !self.userPaused && self.liveAutoRetries < 1 {
+                        self.liveAutoRetries += 1
+                        self.isBuffering = true
+                        self.reconnectTask?.cancel()
+                        self.reconnectTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, let self = self, !self.userPaused, !self.currentUrl.isEmpty else { return }
+                            self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, isReconnectAttempt: true)
+                        }
                         return
                     }
-                    // If proxied VOD/MP4 or HLS failed/timed out, retry once directly bypassing LocalStreamProxy
+                    // Try direct connection bypass on the current native URL BEFORE switching away from .m3u8 to .ts
                     if !self.triedDirectBypass && !self.currentUrl.isEmpty && !self.currentUrl.hasPrefix("file://") && OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl) {
                         self.triedDirectBypass = true
                         if self.primaryAttemptError.isEmpty {
                             self.primaryAttemptError = "\(ext) (proxy): \(detailed)"
                         }
                         self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, bypassProxy: true)
+                        return
+                    }
+                    if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                        self.primaryAttemptError = "\(ext): \(detailed)"
+                        self.triedDirectBypass = false
+                        let nextUrl = self.fallbackUrl
+                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
                         return
                     }
                     self.isBuffering = false

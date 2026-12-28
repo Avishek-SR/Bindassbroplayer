@@ -1,5 +1,5 @@
 import Foundation
-import Network
+import Darwin
 
 /// Pure-Swift live MPEG-TS -> HLS sliding-window segmenter (zero third-party deps).
 /// Allows native iOS AVPlayer (hardware VideoToolbox, PiP, AirPlay) to play raw MPEG-TS
@@ -25,10 +25,9 @@ final class TsToHlsStream {
     private var currentSegStartPts: UInt64?
     private var currentSegLastPts: UInt64?
     private var currentSegStartWall = Date()
-    private var hasSeenKeyframeInSeg = false
-
     private var preSyncDropped = 0
     private var startedOnKeyframe = false
+
     private var nextSeq = 0
     private var segments: [Segment] = []
     private var ended = false
@@ -59,7 +58,6 @@ final class TsToHlsStream {
         if let err = error, !err.isEmpty {
             errorMessage = err
         }
-        // Flush any partial final segment so short clips can play
         if currentSeg.count >= 188 * 20 {
             emitCurrentSegmentLocked()
         }
@@ -242,7 +240,6 @@ final class TsToHlsStream {
             }
         }
 
-        // Capture PAT (PID 0) and PMT to prepend to every HLS segment
         if pid == 0 {
             patPacket = Data(pkt)
             if pusi && (afc == 1 || afc == 3) {
@@ -258,15 +255,17 @@ final class TsToHlsStream {
         let isVideoPkt = (videoPid > 0 && pid == videoPid)
         var pts: UInt64?
         var isKeyframe = isRandomAccess && isVideoPkt
-        if isVideoPkt && pusi && (afc == 1 || afc == 3) {
-            pts = parsePesPtsLocked(pkt, payloadOffset: payloadOffset)
+        if isVideoPkt && (afc == 1 || afc == 3) {
+            if pusi {
+                pts = parsePesPtsLocked(pkt, payloadOffset: payloadOffset)
+            }
             if !isKeyframe {
                 isKeyframe = looksLikeVideoKeyframeLocked(pkt, payloadOffset: payloadOffset)
             }
         }
 
-        // Wait until both PAT & PMT have been captured AND a video IDR keyframe arrives so Segment 0
-        // never begins with audio + broken inter-frames (fixes "sound plays, video black" on HD streams).
+        // Wait until both PAT & PMT have been captured AND a video IDR/SPS keyframe arrives
+        // so Segment 0 never starts with audio + broken inter-frames (fixes black video + audio).
         if patPacket == nil || pmtPacket == nil {
             preSyncDropped += 1
             if preSyncDropped < 2000 {
@@ -285,7 +284,6 @@ final class TsToHlsStream {
             }
         }
 
-        // Cut cleanly on a video IDR/keyframe once we have ~1.2s+ of data (or force cut at 2.2s / 3.5MB)
         let durSoFar = currentDurationLocked(nextPts: pts)
         let canCutOnKeyframe = isKeyframe && durSoFar >= 1.2 && currentSeg.count >= 188 * 150
         let forceCut = durSoFar >= 2.2 || currentSeg.count >= 3_500_000
@@ -300,13 +298,9 @@ final class TsToHlsStream {
             currentSegStartWall = Date()
             currentSegStartPts = pts
             currentSegLastPts = pts
-            hasSeenKeyframeInSeg = isKeyframe
-        } else {
-            if let p = pts {
-                if currentSegStartPts == nil { currentSegStartPts = p }
-                currentSegLastPts = p
-            }
-            if isKeyframe { hasSeenKeyframeInSeg = true }
+        } else if let p = pts {
+            if currentSegStartPts == nil { currentSegStartPts = p }
+            currentSegLastPts = p
         }
 
         currentSeg.append(contentsOf: pkt)
@@ -314,9 +308,8 @@ final class TsToHlsStream {
 
     private func looksLikeVideoKeyframeLocked(_ pkt: Data.SubSequence, payloadOffset: Int) -> Bool {
         let base = pkt.startIndex
-        let end = min(188, payloadOffset + 48)
         var i = payloadOffset
-        while i + 4 <= end {
+        while i + 4 <= 188 {
             let b0 = pkt[pkt.index(base, offsetBy: i)]
             let b1 = pkt[pkt.index(base, offsetBy: i + 1)]
             let b2 = pkt[pkt.index(base, offsetBy: i + 2)]
@@ -324,8 +317,8 @@ final class TsToHlsStream {
                 let nal = pkt[pkt.index(base, offsetBy: i + 3)]
                 let h264Type = nal & 0x1F
                 let hevcType = (nal >> 1) & 0x3F
-                // H.264 IDR (5) / SPS (7), or HEVC CRA (21) / IDR (19, 20) / VPS (32)
-                if h264Type == 5 || h264Type == 7 || hevcType == 19 || hevcType == 20 || hevcType == 21 || hevcType == 32 {
+                // H.264 IDR (5) / SPS (7), or HEVC IDR (19, 20) / CRA (21) / VPS (32) / SPS (33)
+                if h264Type == 5 || h264Type == 7 || hevcType == 19 || hevcType == 20 || hevcType == 21 || hevcType == 32 || hevcType == 33 {
                     return true
                 }
             }
@@ -346,7 +339,6 @@ final class TsToHlsStream {
         currentSegStartPts = nil
         currentSegLastPts = nil
         currentSegStartWall = Date()
-        hasSeenKeyframeInSeg = false
 
         let sems = waitingContinuations
         waitingContinuations.removeAll()
@@ -425,23 +417,20 @@ final class TsToHlsStream {
     }
 }
 
-/// Lightweight loopback-only (`127.0.0.1`) HTTP pass-through proxy backed by URLSession.
-/// Ensures native AVPlayer sends the exact same HTTP headers as Android OkHttp/ExoPlayer
-/// (`User-Agent`, `X-Requested-With`, `Referer`, `Accept`), preserves them across 301/302/307/308
-/// redirects, supports optional self-signed HTTPS (`allowInsecureTls`), forwards HTTP `Range`
-/// for VOD seeking, cancels lingering upstream sockets immediately on zap (protecting
-/// single-connection IPTV accounts), transparently converts raw MPEG-TS live streams (`0x47`)
-/// into live HLS `.m3u8` + `.ts` chunks for pure native AVPlayer, and captures real upstream
-/// HTTP status codes / errors for display in the `NO SIGNAL` overlay.
+/// Rock-solid loopback-only (`127.0.0.1`) POSIX BSD TCP pass-through proxy backed by URLSession.
+/// Replaces NWListener (which can stall or drop loopback sockets with -1004 after lock/unlock)
+/// with synchronous `socket/bind/listen/accept` + `SO_NOSIGPIPE`.
+/// Sends Android's exact headers, preserves them across redirects, honors `allowInsecureTls`,
+/// answers live `HEAD` probes locally (prevents HTTP 405), pins live HLS `MEDIA-SEQUENCE` URLs
+/// (prevents CoreMedia -12312), segments raw MPEG-TS into live HLS, and reports upstream errors.
 final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static let shared = LocalStreamProxy()
 
-    private let queue = DispatchQueue(label: "com.bindaas.localproxy")
-    private let responseQueue = DispatchQueue(label: "com.bindaas.localproxy.wait", attributes: .concurrent)
+    private let acceptQueue = DispatchQueue(label: "com.bindaas.localproxy.accept")
+    private let clientQueue = DispatchQueue(label: "com.bindaas.localproxy.client", attributes: .concurrent)
     private let lock = NSLock()
-    private var listener: NWListener?
+    private var serverFd: Int32 = -1
     private var port: UInt16 = 0
-    private var ready = false
 
     private var strictStreamSession: URLSession!
     private var insecureStreamSession: URLSession!
@@ -464,7 +453,9 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     private final class ProxyTaskState {
         let sessionId: String
-        let connection: NWConnection
+        private let fdLock = NSLock()
+        private var clientFd: Int32
+        private var fdClosed = false
         let requestHeaders: [String: String]
         let isHead: Bool
         let rangeHeader: String?
@@ -481,7 +472,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
         init(
             sessionId: String,
-            connection: NWConnection,
+            clientFd: Int32,
             requestHeaders: [String: String],
             isHead: Bool,
             rangeHeader: String?,
@@ -489,12 +480,36 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             initialUrl: URL
         ) {
             self.sessionId = sessionId
-            self.connection = connection
+            self.clientFd = clientFd
             self.requestHeaders = requestHeaders
             self.isHead = isHead
             self.rangeHeader = rangeHeader
             self.isLiveHint = isLiveHint
             self.finalUrl = initialUrl
+        }
+
+        @discardableResult
+        func write(_ data: Data) -> Bool {
+            fdLock.lock()
+            let fd = clientFd
+            let closed = fdClosed
+            fdLock.unlock()
+            guard !closed && fd >= 0 else { return false }
+            return LocalStreamProxy.writeAll(fd: fd, data: data)
+        }
+
+        func closeSocket() {
+            fdLock.lock()
+            if !fdClosed && clientFd >= 0 {
+                fdClosed = true
+                let fd = clientFd
+                clientFd = -1
+                fdLock.unlock()
+                Darwin.shutdown(fd, SHUT_RDWR)
+                Darwin.close(fd)
+            } else {
+                fdLock.unlock()
+            }
         }
     }
 
@@ -525,72 +540,125 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
     @discardableResult
     func startIfNeeded() -> UInt16 {
         lock.lock()
-        if ready && port > 0 {
+        if serverFd >= 0 && port > 0 {
             let p = port
             lock.unlock()
             return p
         }
-        lock.unlock()
 
-        let sem = DispatchSemaphore(value: 0)
-        var signaled = false
-        let finishWait = {
-            self.lock.lock()
-            let should = !signaled
-            signaled = true
-            self.lock.unlock()
-            if should { sem.signal() }
-        }
-
-        do {
-            let params = NWParameters.tcp
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
-            let nwListener = try NWListener(using: params)
-            nwListener.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    if let p = nwListener.port?.rawValue, p > 0 {
-                        self.lock.lock()
-                        self.port = p
-                        self.ready = true
-                        self.lock.unlock()
-                    }
-                    finishWait()
-                case .failed, .cancelled, .waiting:
-                    self.lock.lock()
-                    self.ready = false
-                    self.port = 0
-                    self.listener = nil
-                    self.lock.unlock()
-                    nwListener.cancel()
-                    finishWait()
-                default:
-                    break
-                }
-            }
-            nwListener.newConnectionHandler = { [weak self] conn in
-                self?.handleIncomingConnection(conn)
-            }
-            lock.lock()
-            self.listener = nwListener
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else {
             lock.unlock()
-            nwListener.start(queue: queue)
-            _ = sem.wait(timeout: .now() + 2.0)
-        } catch {
+            return 0
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0, Darwin.listen(fd, 128) == 0 else {
+            Darwin.close(fd)
+            lock.unlock()
             return 0
         }
 
-        lock.lock()
-        let p = port
+        var boundAddr = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameRes = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.getsockname(fd, sa, &len)
+            }
+        }
+        guard nameRes == 0 else {
+            Darwin.close(fd)
+            lock.unlock()
+            return 0
+        }
+        let assignedPort = UInt16(bigEndian: boundAddr.sin_port)
+        self.serverFd = fd
+        self.port = assignedPort
         lock.unlock()
-        return p
+
+        acceptQueue.async { [weak self] in
+            self?.runAcceptLoop(listenFd: fd)
+        }
+        return assignedPort
+    }
+
+    private func runAcceptLoop(listenFd: Int32) {
+        while true {
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let clientFd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.accept(listenFd, sa, &clientLen)
+                }
+            }
+            if clientFd < 0 {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EBADF || err == EINVAL {
+                    lock.lock()
+                    if self.serverFd == listenFd {
+                        self.serverFd = -1
+                        self.port = 0
+                    }
+                    lock.unlock()
+                    return
+                }
+                continue
+            }
+            var yes: Int32 = 1
+            setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var tv = timeval(tv_sec: 15, tv_usec: 0)
+            setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+            clientQueue.async { [weak self] in
+                self?.handleClientSocket(clientFd)
+            }
+        }
+    }
+
+    private static func writeAll(fd: Int32, data: Data) -> Bool {
+        if data.isEmpty { return true }
+        return data.withUnsafeBytes { rawBuf -> Bool in
+            guard let base = rawBuf.baseAddress else { return true }
+            var sent = 0
+            let total = data.count
+            while sent < total {
+                let n = Darwin.send(fd, base.advanced(by: sent), total - sent, 0)
+                if n > 0 {
+                    sent += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private static func closeRaw(_ fd: Int32) {
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
+        }
     }
 
     private func streamPathWithExtension(for url: URL, isLive: Bool) -> String {
         let ext = url.pathExtension.lowercased()
-        // Always advertise .m3u8 to AVPlayer for live streams so raw MPEG-TS feeds can be
-        // transparently served as a live sliding-window HLS playlist without failing AVPlayer.
         if isLive && (ext == "ts" || ext == "m2ts" || ext.isEmpty) {
             return "/stream.m3u8"
         }
@@ -655,7 +723,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         tsStream?.cancel()
         for st in statesToClose {
             st.task?.cancel()
-            st.connection.cancel()
+            st.closeSocket()
         }
     }
 
@@ -675,113 +743,102 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.unlock()
     }
 
-    private func handleIncomingConnection(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        readHttpRequest(conn: conn, buffer: Data())
-    }
+    private func handleClientSocket(_ fd: Int32) {
+        var acc = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        let separator = Data([13, 10, 13, 10])
+        var headerData: Data?
 
-    private func readHttpRequest(conn: NWConnection, buffer: Data) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] content, _, isComplete, error in
-            guard let self = self else {
-                conn.cancel()
-                return
-            }
-            if error != nil {
-                conn.cancel()
-                return
-            }
-            var acc = buffer
-            if let data = content {
-                acc.append(data)
-            }
-            let separator = Data([13, 10, 13, 10]) // \r\n\r\n
-            if let range = acc.range(of: separator) {
-                let headerData = acc.subdata(in: 0..<range.lowerBound)
-                self.dispatchProxyRequest(conn: conn, headerData: headerData)
-            } else if isComplete || acc.count > 65_536 {
-                conn.cancel()
+        while acc.count <= 65_536 {
+            let n = Darwin.recv(fd, &chunk, chunk.count, 0)
+            if n > 0 {
+                acc.append(contentsOf: chunk[0..<n])
+                if let range = acc.range(of: separator) {
+                    headerData = acc.subdata(in: 0..<range.lowerBound)
+                    break
+                }
+            } else if n < 0 && errno == EINTR {
+                continue
             } else {
-                self.readHttpRequest(conn: conn, buffer: acc)
+                break
             }
         }
+
+        guard let hdr = headerData else {
+            Self.closeRaw(fd)
+            return
+        }
+        dispatchProxyRequest(fd: fd, headerData: hdr)
     }
 
-    private func dispatchProxyRequest(conn: NWConnection, headerData: Data) {
+    private func dispatchProxyRequest(fd: Int32, headerData: Data) {
         guard let raw = String(data: headerData, encoding: .utf8) else {
-            sendSimpleError(conn: conn, status: 400, message: "Bad request")
+            sendSimpleError(fd: fd, status: 400, message: "Bad request")
             return
         }
         let lines = raw.components(separatedBy: "\r\n")
         guard let reqLine = lines.first else {
-            sendSimpleError(conn: conn, status: 400, message: "Empty request")
+            sendSimpleError(fd: fd, status: 400, message: "Empty request")
             return
         }
         let parts = reqLine.split(separator: " ")
         guard parts.count >= 2 else {
-            sendSimpleError(conn: conn, status: 400, message: "Malformed request")
+            sendSimpleError(fd: fd, status: 400, message: "Malformed request")
             return
         }
         let method = String(parts[0]).uppercased()
         let pathAndQuery = String(parts[1])
         guard let comps = URLComponents(string: "http://127.0.0.1\(pathAndQuery)") else {
-            sendSimpleError(conn: conn, status: 400, message: "Invalid request URL")
+            sendSimpleError(fd: fd, status: 400, message: "Invalid request URL")
             return
         }
         let sid = comps.queryItems?.first(where: { $0.name == "sid" })?.value ?? "default"
 
-        // Handle local TS->HLS segment request (/seg.ts?sid=...&seq=...)
+        // Local TS->HLS segment request
         if comps.path == "/seg.ts" {
             let seqStr = comps.queryItems?.first(where: { $0.name == "seq" })?.value ?? ""
             guard let seq = Int(seqStr) else {
-                sendSimpleError(conn: conn, status: 400, message: "Missing seq")
+                sendSimpleError(fd: fd, status: 400, message: "Missing seq")
                 return
             }
             lock.lock()
             let stream = tsStreamsBySession[sid]
             lock.unlock()
             guard let data = stream?.segmentData(sequence: seq) else {
-                sendSimpleError(conn: conn, status: 404, message: "Segment expired")
+                sendSimpleError(fd: fd, status: 404, message: "Segment expired")
                 return
             }
-            let hdr = buildHeaderBytes(status: 200, contentType: "video/mp2t", contentLength: Int64(data.count), contentRange: nil, acceptRanges: nil, noCache: true)
-            var payload = hdr
+            var payload = buildHeaderBytes(status: 200, contentType: "video/mp2t", contentLength: Int64(data.count), contentRange: nil, acceptRanges: nil, noCache: true)
             payload.append(data)
-            conn.send(content: payload, completion: .contentProcessed { _ in
-                conn.cancel()
-            })
+            _ = Self.writeAll(fd: fd, data: payload)
+            Self.closeRaw(fd)
             return
         }
 
-        // Handle live playlist HEAD probe without opening a throwaway upstream socket (avoids HTTP 405 & 1-conn drops)
+        // Answer live playlist HEAD probe locally (avoids HTTP 405 & 1-conn drops)
         let isLiveHint = comps.queryItems?.first(where: { $0.name == "live" })?.value == "1"
         if isLiveHint && method == "HEAD" {
             let hdr = buildHeaderBytes(status: 200, contentType: "application/vnd.apple.mpegurl", contentLength: nil, contentRange: nil, acceptRanges: "none", noCache: true)
-            conn.send(content: hdr, completion: .contentProcessed { _ in
-                conn.cancel()
-            })
+            _ = Self.writeAll(fd: fd, data: hdr)
+            Self.closeRaw(fd)
             return
         }
 
-        // Handle live playlist poll for an already-running TS->HLS upstream stream (keeps 1 connection!)
+        // Serve updated TS->HLS playlist from memory without opening a second upstream connection
         if isLiveHint && comps.path == "/stream.m3u8" {
             lock.lock()
             let existing = tsStreamsBySession[sid]
             lock.unlock()
             if let existing = existing {
-                responseQueue.async { [weak self] in
-                    guard let self = self else { return }
-                    let text = existing.currentPlaylist() ?? existing.waitForInitialPlaylist(timeoutSec: 5.0).playlist
-                    if let bodyStr = text {
-                        let body = Data(bodyStr.utf8)
-                        let hdr = self.buildHeaderBytes(status: 200, contentType: "application/vnd.apple.mpegurl", contentLength: Int64(body.count), contentRange: nil, acceptRanges: nil, noCache: true)
-                        var payload = hdr
-                        payload.append(body)
-                        conn.send(content: payload, completion: .contentProcessed { _ in
-                            conn.cancel()
-                        })
-                    } else {
-                        self.sendSimpleError(conn: conn, status: 502, message: existing.lastError() ?? "Live stream ended")
-                    }
+                let text = existing.currentPlaylist() ?? existing.waitForInitialPlaylist(timeoutSec: 5.0).playlist
+                if let bodyStr = text {
+                    let body = Data(bodyStr.utf8)
+                    var payload = buildHeaderBytes(status: 200, contentType: "application/vnd.apple.mpegurl", contentLength: Int64(body.count), contentRange: nil, acceptRanges: nil, noCache: true)
+                    payload.append(body)
+                    _ = Self.writeAll(fd: fd, data: payload)
+                    Self.closeRaw(fd)
+                } else {
+                    sendSimpleError(fd: fd, status: 502, message: existing.lastError() ?? "Live stream ended")
                 }
                 return
             }
@@ -791,21 +848,21 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         if comps.path == "/hlsseg.ts" || comps.path == "/hlsseg.m4s" {
             let seqStr = comps.queryItems?.first(where: { $0.name == "seq" })?.value ?? ""
             guard let seq = Int(seqStr) else {
-                sendSimpleError(conn: conn, status: 400, message: "Missing seq")
+                sendSimpleError(fd: fd, status: 400, message: "Missing seq")
                 return
             }
             lock.lock()
             let mapped = hlsSeqUrlsBySession[sid]?[seq]
             lock.unlock()
             guard let resolved = mapped else {
-                sendSimpleError(conn: conn, status: 404, message: "HLS segment expired")
+                sendSimpleError(fd: fd, status: 404, message: "HLS segment expired")
                 return
             }
             targetUrl = resolved
         } else {
             guard let targetStr = comps.queryItems?.first(where: { $0.name == "url" })?.value,
                   let resolved = URL(string: targetStr) else {
-                sendSimpleError(conn: conn, status: 400, message: "Missing upstream URL")
+                sendSimpleError(fd: fd, status: 400, message: "Missing upstream URL")
                 return
             }
             targetUrl = resolved
@@ -828,13 +885,12 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
         let headers = NetworkClient.buildStreamHeaders(settings: settings)
         var req = URLRequest(url: targetUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        // Always send GET upstream (matching Android ExoPlayer): IPTV panels return HTTP 405 to HEAD requests
+        // Always send GET upstream (matching Android ExoPlayer): IPTV panels reject HEAD with HTTP 405
         req.httpMethod = "GET"
         let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
         for (k, v) in headers {
             req.setValue(v, forHTTPHeaderField: k)
         }
-        // Never forward byte Range headers for live or .m3u8 playlist fetches so AVPlayer never truncates
         if !isM3u8Target && !isLiveHint, let r = rangeHeader, !r.isEmpty {
             req.setValue(r, forHTTPHeaderField: "Range")
         }
@@ -843,7 +899,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         let task = session.dataTask(with: req)
         let state = ProxyTaskState(
             sessionId: sid,
-            connection: conn,
+            clientFd: fd,
             requestHeaders: headers,
             isHead: method == "HEAD",
             rangeHeader: (isM3u8Target || isLiveHint) ? nil : rangeHeader,
@@ -856,28 +912,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         activeStates[task.taskIdentifier] = state
         activeTaskIdsBySession[sid, default: []].insert(task.taskIdentifier)
         lock.unlock()
-
-        conn.stateUpdateHandler = { [weak self, weak task] st in
-            guard let self = self else { return }
-            if case .cancelled = st {
-                // If this connection handed off to a background TS->HLS segmenter, keep upstream alive!
-                if let id = task?.taskIdentifier, let s = self.getState(taskId: id), s.tsStream != nil {
-                    return
-                }
-                task?.cancel()
-                if let id = task?.taskIdentifier {
-                    self.removeState(taskId: id)
-                }
-            } else if case .failed = st {
-                if let id = task?.taskIdentifier, let s = self.getState(taskId: id), s.tsStream != nil {
-                    return
-                }
-                task?.cancel()
-                if let id = task?.taskIdentifier {
-                    self.removeState(taskId: id)
-                }
-            }
-        }
 
         task.resume()
     }
@@ -904,14 +938,13 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.unlock()
     }
 
-    private func sendSimpleError(conn: NWConnection, status: Int, message: String) {
+    private func sendSimpleError(fd: Int32, status: Int, message: String) {
         let body = Data(message.utf8)
         let head = "HTTP/1.1 \(status) Error\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var payload = Data(head.utf8)
         payload.append(body)
-        conn.send(content: payload, completion: .contentProcessed { _ in
-            conn.cancel()
-        })
+        _ = Self.writeAll(fd: fd, data: payload)
+        Self.closeRaw(fd)
     }
 
     private func buildHeaderBytes(
@@ -1005,8 +1038,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 }
                 hlsSeqUrlsBySession[sessionId] = seqMap
                 lock.unlock()
-                // Return a byte-for-byte stable URL per MEDIA-SEQUENCE so AVPlayer never throws CoreMediaErrorDomain -12312
-                // when IPTV load balancers rotate segment edge hosts or query tokens across playlist polls.
                 let ext = resolved.pathExtension.lowercased() == "m4s" ? "m4s" : "ts"
                 return "http://127.0.0.1:\(port)/hlsseg.\(ext)?sid=\(encodedSid)&seq=\(seq)"
             }
@@ -1018,7 +1049,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
     private func currentPortIfReady() -> UInt16? {
         lock.lock()
         defer { lock.unlock() }
-        return (ready && port > 0) ? port : nil
+        return (serverFd >= 0 && port > 0) ? port : nil
     }
 
     // MARK: - URLSessionDataDelegate
@@ -1081,7 +1112,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 recordError("HTTP \(http.statusCode) \(reason)", for: st.sessionId)
             }
             if st.isHead {
-                let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
                 let len = http.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
                 let hdr = buildHeaderBytes(
                     status: http.statusCode,
@@ -1092,9 +1122,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 )
                 st.sentHeaders = true
                 st.decidedMode = true
-                st.connection.send(content: hdr, completion: .contentProcessed { _ in
-                    st.connection.cancel()
-                })
+                _ = st.write(hdr)
+                st.closeSocket()
                 completionHandler(.cancel)
                 return
             }
@@ -1117,7 +1146,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
             st.decidedMode = true
 
-            // Transparently convert raw live MPEG-TS streams into HLS playlists + .ts chunks for AVPlayer!
             if st.isLiveHint && looksLikeMpegTs {
                 let segStream = TsToHlsStream(sessionId: st.sessionId)
                 segStream.upstreamTask = dataTask
@@ -1127,16 +1155,15 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 lock.unlock()
                 segStream.append(data)
 
-                let replyConn = st.connection
                 recordDiag("HTTP \(status) TS->HLS buffering", for: st.sessionId)
-                responseQueue.async { [weak self] in
+                clientQueue.async { [weak self] in
                     guard let self = self else { return }
                     let res = segStream.waitForInitialPlaylist(timeoutSec: 12.0)
                     st.sentHeaders = true
                     if let playlist = res.playlist {
                         self.recordDiag("HTTP 200 TS->HLS (\(segStream.currentSegmentCount()) segs)", for: st.sessionId)
                         let body = Data(playlist.utf8)
-                        let hdr = self.buildHeaderBytes(
+                        var payload = self.buildHeaderBytes(
                             status: 200,
                             contentType: "application/vnd.apple.mpegurl",
                             contentLength: Int64(body.count),
@@ -1144,15 +1171,17 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                             acceptRanges: nil,
                             noCache: true
                         )
-                        var payload = hdr
                         payload.append(body)
-                        replyConn.send(content: payload, completion: .contentProcessed { _ in
-                            replyConn.cancel()
-                        })
+                        _ = st.write(payload)
+                        st.closeSocket()
                     } else {
                         let errMsg = res.error ?? "Failed to segment MPEG-TS stream"
                         self.recordError(errMsg, for: st.sessionId)
-                        self.sendSimpleError(conn: replyConn, status: 502, message: errMsg)
+                        let body = Data(errMsg.utf8)
+                        var payload = self.buildHeaderBytes(status: 502, contentType: "text/plain", contentLength: Int64(body.count), contentRange: nil, acceptRanges: nil)
+                        payload.append(body)
+                        _ = st.write(payload)
+                        st.closeSocket()
                         segStream.cancel()
                     }
                 }
@@ -1165,12 +1194,11 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 st.hlsBuffer.append(data)
                 if st.hlsBuffer.count > 2 * 1024 * 1024 {
                     st.isHlsPlaylist = false
-                    let hdr = buildHeaderBytes(status: status, contentType: "video/mp2t", contentLength: nil, contentRange: nil, acceptRanges: nil)
-                    st.sentHeaders = true
-                    var firstPacket = hdr
+                    var firstPacket = buildHeaderBytes(status: status, contentType: "video/mp2t", contentLength: nil, contentRange: nil, acceptRanges: nil)
                     firstPacket.append(st.hlsBuffer)
                     st.hlsBuffer.removeAll(keepingCapacity: false)
-                    st.connection.send(content: firstPacket, completion: .contentProcessed { _ in })
+                    st.sentHeaders = true
+                    if !st.write(firstPacket) { dataTask.cancel() }
                 }
                 return
             } else {
@@ -1186,21 +1214,18 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                     ? "video/mp2t"
                     : (http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
                 let lenVal = http?.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
-                let hdr = buildHeaderBytes(
+                var firstPacket = buildHeaderBytes(
                     status: status,
                     contentType: rawCt,
                     contentLength: lenVal,
                     contentRange: http?.value(forHTTPHeaderField: "Content-Range"),
                     acceptRanges: http?.value(forHTTPHeaderField: "Accept-Ranges")
                 )
-                st.sentHeaders = true
-                var firstPacket = hdr
                 firstPacket.append(data)
-                st.connection.send(content: firstPacket, completion: .contentProcessed { err in
-                    if err != nil {
-                        dataTask.cancel()
-                    }
-                })
+                st.sentHeaders = true
+                if !st.write(firstPacket) {
+                    dataTask.cancel()
+                }
                 return
             }
         }
@@ -1215,11 +1240,9 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             return
         }
 
-        st.connection.send(content: data, completion: .contentProcessed { err in
-            if err != nil {
-                dataTask.cancel()
-            }
-        })
+        if !st.write(data) {
+            dataTask.cancel()
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -1240,7 +1263,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
 
         if st.cancelled {
-            st.connection.cancel()
+            st.closeSocket()
             return
         }
 
@@ -1250,10 +1273,12 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 recordError(ns.localizedDescription, for: st.sessionId)
             }
             if !st.sentHeaders {
-                sendSimpleError(conn: st.connection, status: 502, message: ns.localizedDescription)
-            } else {
-                st.connection.cancel()
+                let body = Data(ns.localizedDescription.utf8)
+                var payload = buildHeaderBytes(status: 502, contentType: "text/plain", contentLength: Int64(body.count), contentRange: nil, acceptRanges: nil)
+                payload.append(body)
+                _ = st.write(payload)
             }
+            st.closeSocket()
             return
         }
 
@@ -1263,7 +1288,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             let rewritten = rewriteHlsPlaylist(rawText, baseUrl: st.finalUrl, sessionId: st.sessionId)
             let body = Data(rewritten.utf8)
             recordDiag("HTTP \(status) HLS \(body.count)B", for: st.sessionId)
-            let hdr = buildHeaderBytes(
+            var payload = buildHeaderBytes(
                 status: status,
                 contentType: "application/vnd.apple.mpegurl",
                 contentLength: Int64(body.count),
@@ -1271,12 +1296,10 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 acceptRanges: nil,
                 noCache: true
             )
-            var payload = hdr
             payload.append(body)
             st.sentHeaders = true
-            st.connection.send(content: payload, completion: .contentProcessed { _ in
-                st.connection.cancel()
-            })
+            _ = st.write(payload)
+            st.closeSocket()
             return
         }
 
@@ -1286,14 +1309,11 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 recordError("HTTP \(http.statusCode) empty body (\(ct))", for: st.sessionId)
             }
             let hdr = buildHeaderBytes(status: http.statusCode, contentType: ct, contentLength: 0, contentRange: nil, acceptRanges: nil)
-            st.connection.send(content: hdr, completion: .contentProcessed { _ in
-                st.connection.cancel()
-            })
+            _ = st.write(hdr)
+            st.closeSocket()
             return
         }
 
-        st.connection.send(content: Data(), isComplete: true, completion: .contentProcessed { _ in
-            st.connection.cancel()
-        })
+        st.closeSocket()
     }
 }

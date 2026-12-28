@@ -229,11 +229,12 @@ struct LiveView: View {
                     .goldCard(cornerRadius: 8, borderWidth: 0.8)
             }
             Circle().fill(GoldPalette.liveGreen).frame(width: 7, height: 7)
-            Text(headerTitleText)
-                .font(.system(size: 12.5, weight: .bold))
-                .foregroundColor(GoldPalette.goldBright)
-                .lineLimit(1)
-            Spacer(minLength: 6)
+            MarqueeText(
+                text: headerTitleText,
+                font: .system(size: 12.5, weight: .bold),
+                color: GoldPalette.goldBright
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
             BindaasBrandLogo(compact: true)
         }
         .padding(.horizontal, 12)
@@ -305,11 +306,21 @@ struct LiveView: View {
     private func categoryRow(_ label: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(label)
-                    .font(.system(size: 11.5, weight: selected ? .bold : .regular))
-                    .foregroundColor(selected ? GoldPalette.goldBright : GoldPalette.textGoldLight)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                if selected {
+                    MarqueeText(
+                        text: label,
+                        font: .system(size: 11.5, weight: .bold),
+                        color: GoldPalette.goldBright
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(label)
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundColor(GoldPalette.textGoldLight)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                }
                 Text("\(count)")
                     .font(.system(size: 11.5, weight: selected ? .bold : .regular))
                     .foregroundColor(selected ? GoldPalette.goldBright : GoldPalette.textMuted)
@@ -367,12 +378,21 @@ struct LiveView: View {
                                 }
                                 .frame(width: 26, height: 26)
 
-                                Text(ch.name)
-                                    .font(.system(size: 12.5, weight: isActive ? .bold : .regular))
-                                    .foregroundColor(isActive ? GoldPalette.goldBright : GoldPalette.textGoldLight)
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 4)
+                                if isActive {
+                                    MarqueeText(
+                                        text: ch.name,
+                                        font: .system(size: 12.5, weight: .bold),
+                                        color: GoldPalette.goldBright
+                                    )
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    Text(ch.name)
+                                        .font(.system(size: 12.5, weight: .regular))
+                                        .foregroundColor(GoldPalette.textGoldLight)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                }
 
                                 if ch.tvArchive {
                                     Image(systemName: "clock.arrow.circlepath")
@@ -545,11 +565,12 @@ struct LiveView: View {
         return VStack(alignment: .leading, spacing: 5) {
             if let ch = activeChannel {
                 HStack {
-                    Text("\(ch.num). \(ch.name)")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundColor(GoldPalette.goldBright)
-                        .lineLimit(1)
-                    Spacer()
+                    MarqueeText(
+                        text: "\(ch.num). \(ch.name)",
+                        font: .system(size: 14.5, weight: .bold),
+                        color: GoldPalette.goldBright
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Text(IstTimeHelper.formatCurrentIstClock(use24Hour: controller.settings.use24HourTime))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(GoldPalette.goldPrimary)
