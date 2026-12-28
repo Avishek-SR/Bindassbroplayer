@@ -20,12 +20,9 @@ fi
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-echo "Installing CocoaPods dependencies (MobileVLCKit)..."
-(cd "$SCRIPT_DIR" && pod install)
-
 echo "Building $SCHEME (Release, iphoneos, unsigned)..."
 xcodebuild \
-  -workspace "$SCRIPT_DIR/BindaasBroPlayer.xcworkspace" \
+  -project "$PROJECT" \
   -scheme "$SCHEME" \
   -configuration Release \
   -destination "generic/platform=iOS" \

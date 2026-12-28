@@ -4,16 +4,12 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 import Combine
-#if canImport(MobileVLCKit)
-import MobileVLCKit
-#endif
 
 struct TrackOption: Identifiable, Equatable {
     let id: String
     let displayTitle: String
     let subtitle: String
-    let option: AVMediaSelectionOption?
-    let vlcTrackIndex: Int32?
+    let option: AVMediaSelectionOption
     let isSelected: Bool
 }
 
@@ -46,36 +42,13 @@ enum VideoAspectMode: Int, CaseIterable {
     }
 }
 
-/// Primary playback engine backed by MobileVLCKit (libVLC 3.0.21) for Android-parity
-/// MPEG-TS (.ts), HLS (.m3u8), MKV, AVI, RTMP, RTSP, redirect & self-signed HTTPS playback.
-/// Falls back cleanly to AVPlayer when compiled without MobileVLCKit (e.g. CLT syntax checks).
+/// Pure native AVPlayer engine backed by LocalStreamProxy (`127.0.0.1`) so iOS sends the exact
+/// Android OkHttp/ExoPlayer headers (`User-Agent`, `X-Requested-With`, `Referer`, `Accept`),
+/// preserves them across 301/302/307/308 redirects, supports `allowInsecureTls`, handles native
+/// PiP & AirPlay, and surfaces exact upstream HTTP/error diagnostics instead of silent hangs.
 @MainActor
 final class AvPlayerEngine: NSObject, ObservableObject {
-    #if canImport(MobileVLCKit)
-    nonisolated(unsafe) let vlcPlayer = VLCMediaPlayer()
-    nonisolated(unsafe) private var aspectRatioCString: UnsafeMutablePointer<CChar>?
-    nonisolated(unsafe) private var cropGeometryCString: UnsafeMutablePointer<CChar>?
-    private var activeVlcMedia: VLCMedia?
-    weak var attachedDrawableView: UIView?
-    private var currentAspectMode: VideoAspectMode = .fit
-    private var currentContainerSize: CGSize = .zero
-    private var lastVlcTimeMs: Int32 = -1
-    private var currentSettingsSnapshot: AppSettings = AppSettings()
-    private var vlcProgressTick = 0
-    nonisolated(unsafe) private var proxySessionId: String = ""
-    private var pendingPlayWhenDrawableReady = false
-    private var deferredPlayTask: Task<Void, Never>?
-    #else
     nonisolated(unsafe) let player = AVPlayer()
-    nonisolated(unsafe) private var timeObserver: Any?
-    private var statusObserver: NSKeyValueObservation?
-    private var timeControlObserver: NSKeyValueObservation?
-    nonisolated(unsafe) private var endObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var failedObserver: NSObjectProtocol?
-    private var pipController: AVPictureInPictureController?
-    private var tickCount = 0
-    #endif
-
     @Published var isBuffering: Bool = false
     @Published var isPlaying: Bool = false
     @Published var errorText: String = ""
@@ -87,11 +60,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     @Published var audioTracks: [TrackOption] = []
     @Published var subtitleTracks: [TrackOption] = []
     @Published var selectedQualityBitRate: Double = 0
-    #if canImport(MobileVLCKit)
-    @Published var canStartPip: Bool = false
-    #else
     @Published var canStartPip: Bool = AVPictureInPictureController.isPictureInPictureSupported()
-    #endif
     @Published var isInPip: Bool = false
 
     let qualityPresets: [QualityOption] = [
@@ -103,43 +72,35 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     ]
 
     var hasActiveItem: Bool {
-        #if canImport(MobileVLCKit)
-        return activeVlcMedia != nil
-        #else
-        return player.currentItem != nil
-        #endif
+        player.currentItem != nil
     }
 
     private var triedAutoFallback = false
+    private var triedLiveReconnect = false
+    nonisolated(unsafe) private var proxySessionId: String = ""
+    nonisolated(unsafe) private var timeObserver: Any?
+    private var statusObserver: NSKeyValueObservation?
+    private var timeControlObserver: NSKeyValueObservation?
+    nonisolated(unsafe) private var endObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var failedObserver: NSObjectProtocol?
+    private var pipController: AVPictureInPictureController?
     private var onProgressTick: ((Int64, Int64) -> Void)?
+    private var tickCount = 0
     private var startupWatchdogTask: Task<Void, Never>?
     private var userPaused = false
-    private var defaultTracksApplied = false
 
     override init() {
         super.init()
-        #if canImport(MobileVLCKit)
-        vlcPlayer.delegate = self
-        canStartPip = false
-        #else
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
         installTimeObserver()
         observeTimeControlStatus()
-        #endif
     }
 
     deinit {
-        #if canImport(MobileVLCKit)
         if !proxySessionId.isEmpty {
             LocalStreamProxy.shared.cancelSession(proxySessionId)
         }
-        vlcPlayer.delegate = nil
-        vlcPlayer.drawable = nil
-        vlcPlayer.stop()
-        if let p = aspectRatioCString { free(p) }
-        if let p = cropGeometryCString { free(p) }
-        #else
         if let obs = timeObserver {
             player.removeTimeObserver(obs)
         }
@@ -149,7 +110,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if let failObs = failedObserver {
             NotificationCenter.default.removeObserver(failObs)
         }
-        #endif
     }
 
     func setProgressCallback(_ cb: @escaping (Int64, Int64) -> Void) {
@@ -163,7 +123,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startPositionMs: Int64 = 0,
         settings: AppSettings,
         forceReload: Bool = false,
-        isAutoFallbackAttempt: Bool = false
+        isAutoFallbackAttempt: Bool = false,
+        isReconnectAttempt: Bool = false
     ) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
@@ -172,91 +133,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             return
         }
 
-        #if canImport(MobileVLCKit)
-        if !forceReload && currentUrl == trimmed && activeVlcMedia != nil && errorText.isEmpty {
-            userPaused = false
-            if !vlcPlayer.isPlaying {
-                vlcPlayer.play()
-            }
-            return
-        }
-
-        startupWatchdogTask?.cancel()
-        deferredPlayTask?.cancel()
-        pendingPlayWhenDrawableReady = false
-        userPaused = false
-        defaultTracksApplied = false
-        currentSettingsSnapshot = settings
-        self.isLive = isLive
-        self.currentUrl = trimmed
-        self.fallbackUrl = fallback
-        self.triedAutoFallback = isAutoFallbackAttempt
-        self.errorText = ""
-        self.isBuffering = true
-        self.isPlaying = false
-        self.audioTracks = []
-        self.subtitleTracks = []
-        self.positionMs = startPositionMs
-        self.durationMs = 0
-        self.lastVlcTimeMs = -1
-        self.vlcProgressTick = 0
-
-        // Cancel prior proxy upstream sockets immediately (protects single-connection IPTV accounts)
-        if !proxySessionId.isEmpty {
-            LocalStreamProxy.shared.cancelSession(proxySessionId)
-        }
-        proxySessionId = UUID().uuidString
-
-        // Clear active media reference before stop() so stale callbacks from the prior channel are ignored
-        activeVlcMedia = nil
-        vlcPlayer.stop()
-
-        let effectiveUrl: URL
-        if url.isFileURL {
-            effectiveUrl = url
-        } else {
-            effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId)
-        }
-
-        let media = VLCMedia(url: effectiveUrl)
-        if !url.isFileURL {
-            let headers = NetworkClient.buildStreamHeaders(settings: settings)
-            let ua = headers["User-Agent"] ?? "OTTPlayer/4.0.2 (Android 13; arm64-v8a; SM-G990B)"
-            media.addOption(":http-user-agent=\(ua)")
-            if let ref = headers["Referer"], !ref.isEmpty {
-                media.addOption(":http-referrer=\(ref)")
-            }
-            // Do NOT pass :http-reconnect or :clock-jitter=0/:clock-synchro=0 on internet IPTV HTTP streams:
-            // :http-reconnect traps rejected live channels in an infinite silent buffering loop.
-            media.addOption(isLive ? ":network-caching=1500" : ":network-caching=2000")
-            media.addOption(isLive ? ":live-caching=1500" : ":file-caching=2000")
-        } else {
-            media.addOption(":file-caching=1500")
-        }
-        if !isLive && startPositionMs > 5_000 {
-            let sec = Double(startPositionMs) / 1000.0
-            media.addOption(String(format: ":start-time=%.1f", sec))
-        }
-
-        activeVlcMedia = media
-        vlcPlayer.media = media
-        if let view = attachedDrawableView {
-            vlcPlayer.drawable = view
-            applyVlcAspectMode(currentAspectMode, containerSize: currentContainerSize)
-            vlcPlayer.play()
-        } else {
-            // Wait briefly for UIViewRepresentable drawable attachment so VideoToolbox initializes cleanly
-            pendingPlayWhenDrawableReady = true
-            let tracked = media
-            deferredPlayTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                guard !Task.isCancelled, let self = self, self.activeVlcMedia === tracked, self.pendingPlayWhenDrawableReady, !self.userPaused else { return }
-                self.pendingPlayWhenDrawableReady = false
-                self.vlcPlayer.play()
-            }
-        }
-        startStartupWatchdog(settings: settings)
-        #else
         if !forceReload && currentUrl == trimmed && player.currentItem != nil && player.error == nil && errorText.isEmpty {
             userPaused = false
             player.play()
@@ -269,6 +145,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         self.currentUrl = trimmed
         self.fallbackUrl = fallback
         self.triedAutoFallback = isAutoFallbackAttempt
+        if !isReconnectAttempt {
+            self.triedLiveReconnect = false
+        }
         self.errorText = ""
         self.isBuffering = true
         self.audioTracks = []
@@ -276,15 +155,25 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         self.positionMs = startPositionMs
         self.durationMs = 0
 
+        // Cancel prior upstream proxy sockets immediately (protects single-connection IPTV accounts)
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+        }
+        proxySessionId = UUID().uuidString
+
         let asset: AVURLAsset
         if url.isFileURL {
             asset = AVURLAsset(url: url)
         } else {
-            let headers = NetworkClient.buildStreamHeaders(settings: settings)
-            asset = AVURLAsset(
-                url: url,
-                options: ["AVURLAssetHTTPHeaderFieldsKey": headers]
-            )
+            // Route HTTP/HTTPS through LocalStreamProxy so AVPlayer sends Android's exact headers,
+            // keeps them across 302 redirects, honors allowInsecureTls, and sniffs #EXTM3U vs raw .ts
+            let effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId)
+            if effectiveUrl == url {
+                let headers = NetworkClient.buildStreamHeaders(settings: settings)
+                asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            } else {
+                asset = AVURLAsset(url: effectiveUrl)
+            }
         }
 
         let item = AVPlayerItem(asset: asset)
@@ -298,22 +187,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         player.replaceCurrentItem(with: item)
         player.play()
         startStartupWatchdog(for: item, settings: settings)
-        #endif
     }
 
     func togglePlayPause() {
-        #if canImport(MobileVLCKit)
-        if vlcPlayer.isPlaying {
-            userPaused = true
-            startupWatchdogTask?.cancel()
-            vlcPlayer.pause()
-            isPlaying = false
-            isBuffering = false
-        } else {
-            userPaused = false
-            vlcPlayer.play()
-        }
-        #else
         if player.timeControlStatus == .playing || player.rate > 0 {
             userPaused = true
             startupWatchdogTask?.cancel()
@@ -322,43 +198,24 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             userPaused = false
             player.play()
         }
-        #endif
     }
 
     func play() {
         userPaused = false
-        #if canImport(MobileVLCKit)
-        if activeVlcMedia != nil && !vlcPlayer.isPlaying {
-            vlcPlayer.play()
-        }
-        #else
         player.play()
-        #endif
     }
 
     func pause() {
         userPaused = true
         startupWatchdogTask?.cancel()
-        #if canImport(MobileVLCKit)
-        vlcPlayer.pause()
-        isPlaying = false
-        isBuffering = false
-        #else
         player.pause()
-        #endif
     }
 
     func seek(toMs targetMs: Int64) {
         let clamped = max(0, targetMs)
-        #if canImport(MobileVLCKit)
-        let safeMs = Int32(min(clamped, Int64(Int32.max)))
-        vlcPlayer.time = VLCTime(int: safeMs)
-        positionMs = clamped
-        #else
         let cm = CMTime(seconds: Double(clamped) / 1000.0, preferredTimescale: 600)
         player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
         positionMs = clamped
-        #endif
     }
 
     func skip(byMs delta: Int64) {
@@ -379,17 +236,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     func stopAndClear() {
         startupWatchdogTask?.cancel()
         userPaused = false
-        #if canImport(MobileVLCKit)
-        deferredPlayTask?.cancel()
-        pendingPlayWhenDrawableReady = false
-        if !proxySessionId.isEmpty {
-            LocalStreamProxy.shared.cancelSession(proxySessionId)
-            proxySessionId = ""
-        }
-        activeVlcMedia = nil
-        vlcPlayer.stop()
-        vlcPlayer.media = nil
-        #else
         statusObserver = nil
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)
@@ -401,7 +247,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
         player.pause()
         player.replaceCurrentItem(with: nil)
-        #endif
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+            proxySessionId = ""
+        }
         currentUrl = ""
         errorText = ""
         isBuffering = false
@@ -409,14 +258,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     }
 
     func selectAudioTrack(_ track: TrackOption?) {
-        #if canImport(MobileVLCKit)
-        if let idx = track?.vlcTrackIndex {
-            vlcPlayer.currentAudioTrackIndex = idx
-        } else if let firstIdx = vlcPlayer.audioTrackIndexes.first(where: { (($0 as? NSNumber)?.int32Value ?? -1) >= 0 }) as? NSNumber {
-            vlcPlayer.currentAudioTrackIndex = firstIdx.int32Value
-        }
-        refreshTrackLists()
-        #else
         guard let item = player.currentItem else { return }
         let option = track?.option
         Task { @MainActor in
@@ -425,14 +266,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 await self.refreshTrackListsAsync(for: item)
             }
         }
-        #endif
     }
 
     func selectSubtitleTrack(_ track: TrackOption?) {
-        #if canImport(MobileVLCKit)
-        vlcPlayer.currentVideoSubTitleIndex = track?.vlcTrackIndex ?? -1
-        refreshTrackLists()
-        #else
         guard let item = player.currentItem else { return }
         let option = track?.option
         Task { @MainActor in
@@ -441,282 +277,13 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 await self.refreshTrackListsAsync(for: item)
             }
         }
-        #endif
     }
 
     func setQualityBitRate(_ bitRate: Double) {
         selectedQualityBitRate = bitRate
-        #if !canImport(MobileVLCKit)
         player.currentItem?.preferredPeakBitRate = bitRate
-        #endif
     }
 
-    func startOrStopPip() {
-        #if !canImport(MobileVLCKit)
-        guard let pip = pipController else { return }
-        if pip.isPictureInPictureActive {
-            pip.stopPictureInPicture()
-        } else if pip.isPictureInPicturePossible {
-            pip.startPictureInPicture()
-        }
-        #endif
-    }
-
-    func setAutoPip(_ enabled: Bool) {
-        #if !canImport(MobileVLCKit)
-        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
-        #endif
-    }
-
-    func refreshTrackLists() {
-        #if canImport(MobileVLCKit)
-        let curAudio = vlcPlayer.currentAudioTrackIndex
-        var aList: [TrackOption] = []
-        for (offset, pair) in zip(vlcPlayer.audioTrackIndexes, vlcPlayer.audioTrackNames).enumerated() {
-            let idx = (pair.0 as? NSNumber)?.int32Value ?? -1
-            if idx < 0 { continue }
-            let name = (pair.1 as? String) ?? "Audio \(offset + 1)"
-            aList.append(TrackOption(
-                id: "va_\(idx)_\(name)",
-                displayTitle: name,
-                subtitle: "Track \(idx)",
-                option: nil,
-                vlcTrackIndex: idx,
-                isSelected: idx == curAudio
-            ))
-        }
-        audioTracks = aList
-
-        let curSub = vlcPlayer.currentVideoSubTitleIndex
-        var sList: [TrackOption] = []
-        for (offset, pair) in zip(vlcPlayer.videoSubTitlesIndexes, vlcPlayer.videoSubTitlesNames).enumerated() {
-            let idx = (pair.0 as? NSNumber)?.int32Value ?? -1
-            if idx < 0 { continue }
-            let name = (pair.1 as? String) ?? "Subtitle \(offset + 1)"
-            sList.append(TrackOption(
-                id: "vs_\(idx)_\(name)",
-                displayTitle: name,
-                subtitle: "Track \(idx)",
-                option: nil,
-                vlcTrackIndex: idx,
-                isSelected: idx == curSub
-            ))
-        }
-        subtitleTracks = sList
-        #else
-        guard let itm = player.currentItem else {
-            audioTracks = []
-            subtitleTracks = []
-            return
-        }
-        Task { @MainActor in
-            await self.refreshTrackListsAsync(for: itm)
-        }
-        #endif
-    }
-
-    #if canImport(MobileVLCKit)
-    func attachVlcDrawable(_ view: UIView, aspectMode: VideoAspectMode, size: CGSize) {
-        attachedDrawableView = view
-        currentAspectMode = aspectMode
-        if size.width > 0 && size.height > 0 {
-            currentContainerSize = size
-        }
-        if (vlcPlayer.drawable as? UIView) !== view {
-            vlcPlayer.drawable = view
-        }
-        applyVlcAspectMode(aspectMode, containerSize: currentContainerSize)
-        if pendingPlayWhenDrawableReady && activeVlcMedia != nil && !userPaused {
-            pendingPlayWhenDrawableReady = false
-            deferredPlayTask?.cancel()
-            vlcPlayer.play()
-        }
-    }
-
-    func updateVlcAspectMode(_ aspectMode: VideoAspectMode, size: CGSize) {
-        let sizeChanged = size.width > 0 && size.height > 0 && size != currentContainerSize
-        if aspectMode != currentAspectMode || sizeChanged {
-            currentAspectMode = aspectMode
-            if size.width > 0 && size.height > 0 {
-                currentContainerSize = size
-            }
-            applyVlcAspectMode(aspectMode, containerSize: currentContainerSize)
-        }
-    }
-
-    func detachVlcDrawable(_ view: UIView) {
-        if attachedDrawableView === view {
-            attachedDrawableView = nil
-            vlcPlayer.drawable = nil
-        }
-    }
-
-    private func applyVlcAspectMode(_ mode: VideoAspectMode, containerSize: CGSize) {
-        vlcPlayer.videoAspectRatio = nil
-        vlcPlayer.videoCropGeometry = nil
-        if let p = aspectRatioCString { free(p); aspectRatioCString = nil }
-        if let p = cropGeometryCString { free(p); cropGeometryCString = nil }
-        let w = Int(containerSize.width.rounded())
-        let h = Int(containerSize.height.rounded())
-        guard w > 0 && h > 0 else { return }
-        switch mode {
-        case .fit:
-            break
-        case .fill:
-            if let dup = strdup("\(w):\(h)") {
-                aspectRatioCString = dup
-                vlcPlayer.videoAspectRatio = dup
-            }
-        case .zoom:
-            if let dup = strdup("\(w):\(h)") {
-                cropGeometryCString = dup
-                vlcPlayer.videoCropGeometry = dup
-            }
-        }
-    }
-
-    private func applyDefaultVlcTrackPreferences() {
-        guard !defaultTracksApplied else { return }
-        defaultTracksApplied = true
-        if !currentSettingsSnapshot.preferredLanguage.isEmpty {
-            let needle = currentSettingsSnapshot.preferredLanguage.lowercased()
-            for pair in zip(vlcPlayer.audioTrackIndexes, vlcPlayer.audioTrackNames) {
-                let idx = (pair.0 as? NSNumber)?.int32Value ?? -1
-                let name = ((pair.1 as? String) ?? "").lowercased()
-                if idx >= 0 && name.contains(needle) {
-                    vlcPlayer.currentAudioTrackIndex = idx
-                    break
-                }
-            }
-        }
-        if !currentSettingsSnapshot.subtitlesEnabled {
-            vlcPlayer.currentVideoSubTitleIndex = -1
-        } else if !currentSettingsSnapshot.subtitleLanguage.isEmpty {
-            let needle = currentSettingsSnapshot.subtitleLanguage.lowercased()
-            for pair in zip(vlcPlayer.videoSubTitlesIndexes, vlcPlayer.videoSubTitlesNames) {
-                let idx = (pair.0 as? NSNumber)?.int32Value ?? -1
-                let name = ((pair.1 as? String) ?? "").lowercased()
-                if idx >= 0 && name.contains(needle) {
-                    vlcPlayer.currentVideoSubTitleIndex = idx
-                    break
-                }
-            }
-        }
-    }
-
-    private func startStartupWatchdog(settings: AppSettings) {
-        startupWatchdogTask?.cancel()
-        let trackedMedia = activeVlcMedia
-        startupWatchdogTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
-            guard !Task.isCancelled,
-                  let self = self,
-                  self.activeVlcMedia === trackedMedia,
-                  !self.userPaused,
-                  !self.isPlaying,
-                  self.errorText.isEmpty else { return }
-
-            if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
-                let nextUrl = self.fallbackUrl
-                self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
-                return
-            }
-
-            self.isBuffering = false
-            let detail = LocalStreamProxy.shared.lastError(for: self.proxySessionId)
-            self.errorText = detail.map { "Stream timed out: \($0)" } ?? "Stream timed out waiting for data. Try Retry or .ts/.m3u8."
-        }
-    }
-
-    private func handleVlcStateChange() {
-        guard let activeMedia = activeVlcMedia, vlcPlayer.media === activeMedia else { return }
-        switch vlcPlayer.state {
-        case .opening:
-            if !isPlaying {
-                isBuffering = true
-            }
-        case .buffering:
-            // VLC emits .buffering continuously during healthy live playback — only show spinner if not playing
-            if !isPlaying {
-                isBuffering = true
-            }
-        case .playing:
-            startupWatchdogTask?.cancel()
-            isPlaying = true
-            isBuffering = false
-            errorText = ""
-            applyVlcAspectMode(currentAspectMode, containerSize: currentContainerSize)
-            applyDefaultVlcTrackPreferences()
-            refreshTrackLists()
-        case .paused:
-            isPlaying = false
-            isBuffering = false
-        case .error:
-            startupWatchdogTask?.cancel()
-            let proxyErr = LocalStreamProxy.shared.lastError(for: proxySessionId)
-            if !triedAutoFallback && !fallbackUrl.isEmpty && fallbackUrl != currentUrl {
-                let nextUrl = fallbackUrl
-                load(urlString: nextUrl, fallback: currentUrl, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: currentSettingsSnapshot, forceReload: true, isAutoFallbackAttempt: true)
-                return
-            }
-            isPlaying = false
-            isBuffering = false
-            errorText = proxyErr.map { "Stream unreachable: \($0)" } ?? "Stream unreachable"
-        case .ended:
-            startupWatchdogTask?.cancel()
-            let proxyErr = LocalStreamProxy.shared.lastError(for: proxySessionId)
-            isPlaying = false
-            isBuffering = false
-            if isLive {
-                if !triedAutoFallback && !fallbackUrl.isEmpty && fallbackUrl != currentUrl {
-                    let nextUrl = fallbackUrl
-                    load(urlString: nextUrl, fallback: currentUrl, isLive: isLive, startPositionMs: 0, settings: currentSettingsSnapshot, forceReload: true, isAutoFallbackAttempt: true)
-                    return
-                }
-                errorText = proxyErr.map { "Stream ended: \($0)" } ?? "Stream ended by server"
-            } else if let proxyErr = proxyErr {
-                errorText = "Stream interrupted: \(proxyErr)"
-            }
-        case .stopped:
-            if userPaused || currentUrl.isEmpty {
-                isPlaying = false
-                isBuffering = false
-            }
-        case .esAdded:
-            applyDefaultVlcTrackPreferences()
-            refreshTrackLists()
-        @unknown default:
-            break
-        }
-    }
-
-    private func handleVlcTimeChange() {
-        guard let activeMedia = activeVlcMedia, vlcPlayer.media === activeMedia else { return }
-        let curMs = vlcPlayer.time.intValue
-        if curMs > 0 && curMs != lastVlcTimeMs {
-            lastVlcTimeMs = curMs
-            if !isPlaying || isBuffering {
-                startupWatchdogTask?.cancel()
-                isPlaying = true
-                isBuffering = false
-                errorText = ""
-            }
-        }
-        // Avoid triggering full SwiftUI re-renders every tick during Live TV
-        if !isLive {
-            let nextPos = Int64(max(0, curMs))
-            if nextPos != positionMs { positionMs = nextPos }
-            if let lenMs = vlcPlayer.media?.length.intValue, lenMs > 0 {
-                let nextDur = Int64(lenMs)
-                if nextDur != durationMs { durationMs = nextDur }
-            }
-            vlcProgressTick += 1
-            if isPlaying && positionMs > 3_000 && vlcProgressTick % 20 == 0 {
-                onProgressTick?(positionMs, durationMs)
-            }
-        }
-    }
-    #else
     func attachPipLayer(_ layer: AVPlayerLayer) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
             canStartPip = false
@@ -729,6 +296,41 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             pipController = pip
             canStartPip = true
         }
+    }
+
+    func startOrStopPip() {
+        guard let pip = pipController else { return }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else if pip.isPictureInPicturePossible {
+            pip.startPictureInPicture()
+        }
+    }
+
+    func setAutoPip(_ enabled: Bool) {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+    }
+
+    func refreshTrackLists() {
+        guard let itm = player.currentItem else {
+            audioTracks = []
+            subtitleTracks = []
+            return
+        }
+        Task { @MainActor in
+            await self.refreshTrackListsAsync(for: itm)
+        }
+    }
+
+    private func diagnosticMessage(for item: AVPlayerItem, base: String) -> String {
+        if let proxyErr = LocalStreamProxy.shared.lastError(for: proxySessionId), !proxyErr.isEmpty {
+            return "\(base): \(proxyErr)"
+        }
+        if let evt = item.errorLog()?.events.last {
+            let comment = evt.errorComment ?? "HTTP \(evt.errorStatusCode)"
+            return "\(base) (\(evt.errorStatusCode)): \(comment)"
+        }
+        return base
     }
 
     private func observeTimeControlStatus() {
@@ -795,9 +397,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     self.isBuffering = false
                     let isUnsupported = !OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl)
                     let baseMsg = itm.error?.localizedDescription ?? "Stream unreachable"
+                    let detailed = self.diagnosticMessage(for: itm, base: baseMsg)
                     self.errorText = isUnsupported
-                        ? "This format (.ts/.mkv/.avi) needs VLC/Infuse or .m3u8 HLS on iOS. (\(baseMsg))"
-                        : "Stream unreachable: \(baseMsg)"
+                        ? "This format (.ts/.mkv/.avi) needs .m3u8 HLS or external VLC on iOS. (\(detailed))"
+                        : detailed
                 case .unknown:
                     break
                 @unknown default:
@@ -817,7 +420,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 guard let self = self, self.player.currentItem === item else { return }
                 self.startupWatchdogTask?.cancel()
                 self.isBuffering = false
-                self.errorText = "Stream interrupted: \(msg)"
+                self.errorText = self.diagnosticMessage(for: item, base: msg)
             }
         }
 
@@ -830,7 +433,15 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.startupWatchdogTask?.cancel()
                 if self.isLive {
-                    self.errorText = "Stream ended by server"
+                    // Single reconnect attempt in case the IPTV edge rotated the live HLS session
+                    if !self.triedLiveReconnect && !self.userPaused && LocalStreamProxy.shared.lastError(for: self.proxySessionId) == nil {
+                        self.triedLiveReconnect = true
+                        self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, isReconnectAttempt: true)
+                        return
+                    }
+                    self.isPlaying = false
+                    self.isBuffering = false
+                    self.errorText = self.diagnosticMessage(for: item, base: "Stream ended by server")
                 } else {
                     self.isPlaying = false
                 }
@@ -856,16 +467,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
 
             self.isBuffering = false
-            let logEvent = item.errorLog()?.events.last
-            if let evt = logEvent {
-                let comment = evt.errorComment ?? "HTTP \(evt.errorStatusCode)"
-                self.errorText = "Stream timed out (\(evt.errorStatusCode)): \(comment)"
-            } else if !OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl) {
-                self.errorText = "This format (.ts/.mkv/.avi) needs VLC/Infuse or .m3u8 HLS on iOS."
-            } else {
-                let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "no data"
-                self.errorText = "Stream timed out waiting to play (\(reason)). Try Retry, .ts/.m3u8, or VLC."
-            }
+            let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "no data"
+            let base = "Timed out (\(reason))"
+            self.errorText = self.diagnosticMessage(for: item, base: base)
         }
     }
 
@@ -901,7 +505,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     displayTitle: opt.displayName,
                     subtitle: lang.uppercased(),
                     option: opt,
-                    vlcTrackIndex: nil,
                     isSelected: opt == selected
                 )
             }
@@ -915,7 +518,6 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     displayTitle: opt.displayName,
                     subtitle: lang.uppercased(),
                     option: opt,
-                    vlcTrackIndex: nil,
                     isSelected: opt == selected
                 )
             }
@@ -945,75 +547,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
         }
     }
-    #endif
 }
 
-#if canImport(MobileVLCKit)
-extension AvPlayerEngine: VLCMediaPlayerDelegate {
-    nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
-        Task { @MainActor [weak self] in
-            self?.handleVlcStateChange()
-        }
-    }
-
-    nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
-        Task { @MainActor [weak self] in
-            self?.handleVlcTimeChange()
-        }
-    }
-}
-
-struct AvPlayerSurfaceView: UIViewRepresentable {
-    let engine: AvPlayerEngine
-    let aspectMode: VideoAspectMode
-
-    func makeUIView(context: Context) -> VlcContainerUIView {
-        let view = VlcContainerUIView()
-        view.backgroundColor = .black
-        view.clipsToBounds = true
-        view.onLayout = { [weak engine] size in
-            engine?.updateVlcAspectMode(aspectMode, size: size)
-        }
-        view.onDetach = { [weak engine] v in
-            engine?.detachVlcDrawable(v)
-        }
-        engine.attachVlcDrawable(view, aspectMode: aspectMode, size: view.bounds.size)
-        return view
-    }
-
-    func updateUIView(_ uiView: VlcContainerUIView, context: Context) {
-        uiView.onLayout = { [weak engine] size in
-            engine?.updateVlcAspectMode(aspectMode, size: size)
-        }
-        if engine.attachedDrawableView !== uiView {
-            engine.attachVlcDrawable(uiView, aspectMode: aspectMode, size: uiView.bounds.size)
-        } else {
-            engine.updateVlcAspectMode(aspectMode, size: uiView.bounds.size)
-        }
-    }
-
-    static func dismantleUIView(_ uiView: VlcContainerUIView, coordinator: ()) {
-        uiView.onLayout = nil
-        let detach = uiView.onDetach
-        uiView.onDetach = nil
-        detach?(uiView)
-    }
-}
-
-final class VlcContainerUIView: UIView {
-    var onLayout: ((CGSize) -> Void)?
-    var onDetach: ((UIView) -> Void)?
-    private var lastSize: CGSize = .zero
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if bounds.size != lastSize && bounds.size.width > 0 && bounds.size.height > 0 {
-            lastSize = bounds.size
-            onLayout?(bounds.size)
-        }
-    }
-}
-#else
 extension AvPlayerEngine: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in self.isInPip = true }
@@ -1024,6 +559,7 @@ extension AvPlayerEngine: AVPictureInPictureControllerDelegate {
     }
 }
 
+/// UIKit-backed AVPlayerLayer surface enabling native PiP & smooth aspect mode switching.
 struct AvPlayerSurfaceView: UIViewRepresentable {
     let engine: AvPlayerEngine
     let aspectMode: VideoAspectMode
@@ -1056,7 +592,6 @@ final class PlayerContainerUIView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
-#endif
 
 /// Native AirPlay route picker button styled in Obsidian & Gold.
 struct AirPlayRouteButton: UIViewRepresentable {

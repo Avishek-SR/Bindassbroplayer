@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Lightweight loopback-only (`127.0.0.1`) HTTP pass-through proxy backed by URLSession.
-/// Ensures MobileVLCKit sends the exact same HTTP headers as Android OkHttp/ExoPlayer
+/// Ensures native AVPlayer sends the exact same HTTP headers as Android OkHttp/ExoPlayer
 /// (`User-Agent`, `X-Requested-With`, `Referer`, `Accept`), preserves them across 301/302/307/308
 /// redirects, supports optional self-signed HTTPS (`allowInsecureTls`), forwards HTTP `Range`
 /// for VOD seeking, cancels lingering upstream sockets immediately on zap (protecting
@@ -149,16 +149,26 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         return p
     }
 
+    private func streamPathWithExtension(for url: URL) -> String {
+        let ext = url.pathExtension.lowercased()
+        let allowed = ["m3u8", "ts", "m2ts", "mp4", "m4v", "mov", "mkv", "avi", "mp3", "aac"]
+        if allowed.contains(ext) {
+            return "/stream.\(ext)"
+        }
+        return "/stream"
+    }
+
     func proxiedUrl(for originalUrl: URL, settings: AppSettings, sessionId: String) -> URL {
         let scheme = originalUrl.scheme?.lowercased() ?? ""
         guard scheme == "http" || scheme == "https" else {
             return originalUrl
         }
         let p = startIfNeeded()
+        let path = streamPathWithExtension(for: originalUrl)
         guard p > 0,
               let encoded = originalUrl.absoluteString.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed),
               let encodedSid = sessionId.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed),
-              let local = URL(string: "http://127.0.0.1:\(p)/stream?sid=\(encodedSid)&url=\(encoded)") else {
+              let local = URL(string: "http://127.0.0.1:\(p)\(path)?sid=\(encodedSid)&url=\(encoded)") else {
             return originalUrl
         }
         lock.lock()
@@ -279,7 +289,9 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         for (k, v) in headers {
             req.setValue(v, forHTTPHeaderField: k)
         }
-        if let r = rangeHeader, !r.isEmpty {
+        // Do not forward byte Range headers for HLS playlists so AVPlayer never truncates #EXTM3U
+        let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
+        if !isM3u8Target, let r = rangeHeader, !r.isEmpty {
             req.setValue(r, forHTTPHeaderField: "Range")
         }
 
@@ -385,7 +397,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                   let enc = resolved.absoluteString.addingPercentEncoding(withAllowedCharacters: self.strictQueryAllowed) else {
                 return rawRef
             }
-            return "http://127.0.0.1:\(port)/stream?sid=\(encodedSid)&url=\(enc)"
+            let segPath = self.streamPathWithExtension(for: resolved)
+            return "http://127.0.0.1:\(port)\(segPath)?sid=\(encodedSid)&url=\(enc)"
         }
 
         let lines = text.components(separatedBy: .newlines)
@@ -524,6 +537,9 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 }
                 return
             } else {
+                if looksLikeMpegTs && st.finalUrl.pathExtension.lowercased() == "m3u8" {
+                    recordError("HTTP \(status) server sent raw MPEG-TS instead of HLS .m3u8", for: st.sessionId)
+                }
                 let rawCt = looksLikeMpegTs
                     ? "video/mp2t"
                     : (http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")

@@ -457,7 +457,8 @@ public struct ResumeEntry: Codable, Identifiable, Equatable, Hashable, Sendable 
 public struct AppSettings: Codable, Equatable, Sendable {
     public var userAgent: String
     public var useOttHeaders: Bool
-    /// Matches Android default ("ts") now that iOS uses MobileVLCKit (libVLC) for native MPEG-TS/MKV/HLS playback.
+    /// iOS defaults to "m3u8" (HLS) because native AVPlayer requires HLS for live streams.
+    /// ".ts" is still selectable in Settings and supported via automatic fallback / external VLC.
     public var xtreamLiveFormat: String
     public var verifyBeforeSave: Bool
     public var allowInsecureTls: Bool
@@ -489,7 +490,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         userAgent: String = AppConstants.defaultUserAgent,
         useOttHeaders: Bool = true,
-        xtreamLiveFormat: String = "ts",
+        xtreamLiveFormat: String = "m3u8",
         verifyBeforeSave: Bool = true,
         allowInsecureTls: Bool = true,
         aspectMode: Int = 0,
