@@ -136,6 +136,12 @@ final class TsToHlsStream {
         return segments.first(where: { $0.sequence == sequence })?.data
     }
 
+    func currentSegmentCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return segments.count
+    }
+
     func lastError() -> String? {
         lock.lock()
         defer { lock.unlock() }
@@ -444,6 +450,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var tsStreamsBySession: [String: TsToHlsStream] = [:]
     private var sessionSettings: [String: AppSettings] = [:]
     private var lastErrors: [String: String] = [:]
+    private var lastDiags: [String: String] = [:]
 
     private static let hlsUriRegex = try! NSRegularExpression(pattern: "URI=\"([^\"]+)\"")
 
@@ -544,12 +551,13 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                         self.lock.unlock()
                     }
                     finishWait()
-                case .failed, .cancelled:
+                case .failed, .cancelled, .waiting:
                     self.lock.lock()
                     self.ready = false
                     self.port = 0
                     self.listener = nil
                     self.lock.unlock()
+                    nwListener.cancel()
                     finishWait()
                 default:
                     break
@@ -604,6 +612,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.lock()
         sessionSettings[sessionId] = settings
         lastErrors.removeValue(forKey: sessionId)
+        lastDiags.removeValue(forKey: sessionId)
         lock.unlock()
         return local
     }
@@ -612,6 +621,12 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.lock()
         defer { lock.unlock() }
         return lastErrors[sessionId]
+    }
+
+    func lastDiag(for sessionId: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastDiags[sessionId]
     }
 
     func cancelSession(_ sessionId: String) {
@@ -626,6 +641,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
         let tsStream = tsStreamsBySession.removeValue(forKey: sessionId)
         lastErrors.removeValue(forKey: sessionId)
+        lastDiags.removeValue(forKey: sessionId)
         sessionSettings.removeValue(forKey: sessionId)
         lock.unlock()
 
@@ -640,6 +656,14 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.lock()
         if !message.isEmpty {
             lastErrors[sessionId] = message
+        }
+        lock.unlock()
+    }
+
+    private func recordDiag(_ message: String, for sessionId: String) {
+        lock.lock()
+        if !message.isEmpty {
+            lastDiags[sessionId] = message
         }
         lock.unlock()
     }
@@ -990,6 +1014,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         if let http = response as? HTTPURLResponse {
             st.upstreamResponse = http
             if let u = http.url { st.finalUrl = u }
+            let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+            recordDiag("HTTP \(http.statusCode) \(ct)", for: st.sessionId)
             if http.statusCode >= 400 {
                 let reason = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
                 recordError("HTTP \(http.statusCode) \(reason)", for: st.sessionId)
@@ -1042,11 +1068,13 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 segStream.append(data)
 
                 let replyConn = st.connection
+                recordDiag("HTTP \(status) TS->HLS buffering", for: st.sessionId)
                 responseQueue.async { [weak self] in
                     guard let self = self else { return }
                     let res = segStream.waitForInitialPlaylist(timeoutSec: 12.0)
                     st.sentHeaders = true
                     if let playlist = res.playlist {
+                        self.recordDiag("HTTP 200 TS->HLS (\(segStream.currentSegmentCount()) segs)", for: st.sessionId)
                         let body = Data(playlist.utf8)
                         let hdr = self.buildHeaderBytes(
                             status: 200,
@@ -1166,6 +1194,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             let rawText = String(data: st.hlsBuffer, encoding: .utf8) ?? String(data: st.hlsBuffer, encoding: .isoLatin1) ?? ""
             let rewritten = rewriteHlsPlaylist(rawText, baseUrl: st.finalUrl, sessionId: st.sessionId)
             let body = Data(rewritten.utf8)
+            recordDiag("HTTP \(status) HLS \(body.count)B", for: st.sessionId)
             let hdr = buildHeaderBytes(
                 status: status,
                 contentType: "application/vnd.apple.mpegurl",

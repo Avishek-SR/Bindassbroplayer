@@ -90,6 +90,23 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     private var tickCount = 0
     private var startupWatchdogTask: Task<Void, Never>?
     private var userPaused = false
+    private static var screenLockOwners: Set<ObjectIdentifier> = []
+
+    private static func releaseScreenLock(_ id: ObjectIdentifier) {
+        screenLockOwners.remove(id)
+        UIApplication.shared.isIdleTimerDisabled = !screenLockOwners.isEmpty
+    }
+
+    private func syncScreenLock() {
+        let shouldKeepAwake = !userPaused && errorText.isEmpty && !currentUrl.isEmpty && (isPlaying || isBuffering)
+        let id = ObjectIdentifier(self)
+        if shouldKeepAwake {
+            Self.screenLockOwners.insert(id)
+        } else {
+            Self.screenLockOwners.remove(id)
+        }
+        UIApplication.shared.isIdleTimerDisabled = !Self.screenLockOwners.isEmpty
+    }
 
     override init() {
         super.init()
@@ -100,6 +117,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     }
 
     deinit {
+        let lockId = ObjectIdentifier(self)
+        Task { @MainActor in
+            AvPlayerEngine.releaseScreenLock(lockId)
+        }
         if !proxySessionId.isEmpty {
             LocalStreamProxy.shared.cancelSession(proxySessionId)
         }
@@ -265,6 +286,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         errorText = ""
         isBuffering = false
         isPlaying = false
+        syncScreenLock()
     }
 
     func selectAudioTrack(_ track: TrackOption?) {
@@ -340,6 +362,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             let comment = evt.errorComment ?? "HTTP \(evt.errorStatusCode)"
             return "\(base) (\(evt.errorStatusCode)): \(comment)"
         }
+        if let diag = LocalStreamProxy.shared.lastDiag(for: proxySessionId), !diag.isEmpty {
+            return "\(base) [\(diag)]"
+        }
         return base
     }
 
@@ -362,6 +387,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 @unknown default:
                     break
                 }
+                self.syncScreenLock()
             }
         }
     }
@@ -420,6 +446,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     self.isBuffering = false
                     let thisLabel = "\(ext): \(detailed)"
                     self.errorText = self.primaryAttemptError.isEmpty ? thisLabel : "\(self.primaryAttemptError) | \(thisLabel)"
+                    self.syncScreenLock()
                 case .unknown:
                     break
                 @unknown default:
@@ -488,10 +515,19 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
                 return
             }
+            if !self.triedDirectBypass && !self.currentUrl.isEmpty && !self.currentUrl.hasPrefix("file://") && OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl) {
+                self.triedDirectBypass = true
+                if self.primaryAttemptError.isEmpty {
+                    self.primaryAttemptError = "\(ext) (proxy): \(detailed)"
+                }
+                self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, bypassProxy: true)
+                return
+            }
 
             self.isBuffering = false
             let thisLabel = "\(ext): \(detailed)"
             self.errorText = self.primaryAttemptError.isEmpty ? thisLabel : "\(self.primaryAttemptError) | \(thisLabel)"
+            self.syncScreenLock()
         }
     }
 
