@@ -44,11 +44,11 @@ struct GoldNoSignalOverlay: View {
                 }
 
                 Text(detailText.nonEmptyOr("Stream offline or unreachable right now"))
-                    .font(.system(size: compactMode ? 10 : 12))
+                    .font(.system(size: compactMode ? 9.5 : 12))
                     .foregroundColor(GoldPalette.textMuted)
                     .multilineTextAlignment(.center)
-                    .lineLimit(compactMode ? 2 : 4)
-                    .frame(maxWidth: 360)
+                    .lineLimit(compactMode ? 5 : 6)
+                    .frame(maxWidth: 380)
 
                 HStack(spacing: compactMode ? 6 : 10) {
                     Button(action: onRetry) {

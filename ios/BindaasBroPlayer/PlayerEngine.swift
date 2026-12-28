@@ -77,6 +77,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
     private var triedAutoFallback = false
     private var triedLiveReconnect = false
+    private var primaryAttemptError: String = ""
     nonisolated(unsafe) private var proxySessionId: String = ""
     nonisolated(unsafe) private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
@@ -145,6 +146,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         self.currentUrl = trimmed
         self.fallbackUrl = fallback
         self.triedAutoFallback = isAutoFallbackAttempt
+        if !isAutoFallbackAttempt && !isReconnectAttempt {
+            self.primaryAttemptError = ""
+        }
         if !isReconnectAttempt {
             self.triedLiveReconnect = false
         }
@@ -167,7 +171,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         } else {
             // Route HTTP/HTTPS through LocalStreamProxy so AVPlayer sends Android's exact headers,
             // keeps them across 302 redirects, honors allowInsecureTls, and sniffs #EXTM3U vs raw .ts
-            let effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId)
+            let effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId, isLive: isLive)
             if effectiveUrl == url {
                 let headers = NetworkClient.buildStreamHeaders(settings: settings)
                 asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
@@ -389,18 +393,18 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     }
                 case .failed:
                     self.startupWatchdogTask?.cancel()
+                    let baseMsg = itm.error?.localizedDescription ?? "Stream unreachable"
+                    let detailed = self.diagnosticMessage(for: itm, base: baseMsg)
+                    let ext = URL(string: self.currentUrl)?.pathExtension.uppercased() ?? "STREAM"
                     if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                        self.primaryAttemptError = "\(ext): \(detailed)"
                         let nextUrl = self.fallbackUrl
                         self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
                         return
                     }
                     self.isBuffering = false
-                    let isUnsupported = !OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl)
-                    let baseMsg = itm.error?.localizedDescription ?? "Stream unreachable"
-                    let detailed = self.diagnosticMessage(for: itm, base: baseMsg)
-                    self.errorText = isUnsupported
-                        ? "This format (.ts/.mkv/.avi) needs .m3u8 HLS or external VLC on iOS. (\(detailed))"
-                        : detailed
+                    let thisLabel = "\(ext): \(detailed)"
+                    self.errorText = self.primaryAttemptError.isEmpty ? thisLabel : "\(self.primaryAttemptError) | \(thisLabel)"
                 case .unknown:
                     break
                 @unknown default:
@@ -460,16 +464,19 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                   self.player.timeControlStatus != .playing,
                   self.errorText.isEmpty else { return }
 
+            let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "no data"
+            let detailed = self.diagnosticMessage(for: item, base: "Timed out (\(reason))")
+            let ext = URL(string: self.currentUrl)?.pathExtension.uppercased() ?? "STREAM"
             if !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                self.primaryAttemptError = "\(ext): \(detailed)"
                 let nextUrl = self.fallbackUrl
                 self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
                 return
             }
 
             self.isBuffering = false
-            let reason = self.player.reasonForWaitingToPlay?.rawValue ?? "no data"
-            let base = "Timed out (\(reason))"
-            self.errorText = self.diagnosticMessage(for: item, base: base)
+            let thisLabel = "\(ext): \(detailed)"
+            self.errorText = self.primaryAttemptError.isEmpty ? thisLabel : "\(self.primaryAttemptError) | \(thisLabel)"
         }
     }
 
