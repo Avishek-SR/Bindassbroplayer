@@ -27,6 +27,7 @@ final class TsToHlsStream {
     private var currentSegStartWall = Date()
     private var hasSeenKeyframeInSeg = false
 
+    private var preSyncDropped = 0
     private var nextSeq = 0
     private var segments: [Segment] = []
     private var ended = false
@@ -82,7 +83,7 @@ final class TsToHlsStream {
         for sem in sems { sem.signal() }
     }
 
-    func waitForInitialPlaylist(timeoutSec: TimeInterval = 7.0) -> (playlist: String?, error: String?) {
+    func waitForInitialPlaylist(timeoutSec: TimeInterval = 12.0) -> (playlist: String?, error: String?) {
         let deadline = Date().addingTimeInterval(timeoutSec)
         while true {
             lock.lock()
@@ -249,14 +250,26 @@ final class TsToHlsStream {
 
         let isVideoPkt = (videoPid > 0 && pid == videoPid)
         var pts: UInt64?
+        var isKeyframe = isRandomAccess && isVideoPkt
         if isVideoPkt && pusi && (afc == 1 || afc == 3) {
             pts = parsePesPtsLocked(pkt, payloadOffset: payloadOffset)
+            if !isKeyframe {
+                isKeyframe = looksLikeVideoKeyframeLocked(pkt, payloadOffset: payloadOffset)
+            }
         }
 
-        // Cut cleanly on a video IDR/keyframe once we have ~1.2s+ of data (or force cut at 2.8s / 2.4MB)
+        // Wait until both PAT & PMT have been captured so Segment 0 is always decodable by AVPlayer
+        if patPacket == nil || pmtPacket == nil {
+            preSyncDropped += 1
+            if preSyncDropped < 500 {
+                return
+            }
+        }
+
+        // Cut cleanly on a video IDR/keyframe once we have ~1.2s+ of data (or force cut at 2.2s / 3.5MB)
         let durSoFar = currentDurationLocked(nextPts: pts)
-        let canCutOnKeyframe = isVideoPkt && pusi && isRandomAccess && durSoFar >= 1.2 && currentSeg.count >= 188 * 200
-        let forceCut = durSoFar >= 2.8 || currentSeg.count >= 2_400_000
+        let canCutOnKeyframe = isKeyframe && durSoFar >= 1.2 && currentSeg.count >= 188 * 150
+        let forceCut = durSoFar >= 2.2 || currentSeg.count >= 3_500_000
 
         if (canCutOnKeyframe || forceCut) && currentSeg.count >= 188 * 20 {
             emitCurrentSegmentLocked()
@@ -268,16 +281,38 @@ final class TsToHlsStream {
             currentSegStartWall = Date()
             currentSegStartPts = pts
             currentSegLastPts = pts
-            hasSeenKeyframeInSeg = isRandomAccess && isVideoPkt
+            hasSeenKeyframeInSeg = isKeyframe
         } else {
             if let p = pts {
                 if currentSegStartPts == nil { currentSegStartPts = p }
                 currentSegLastPts = p
             }
-            if isRandomAccess && isVideoPkt { hasSeenKeyframeInSeg = true }
+            if isKeyframe { hasSeenKeyframeInSeg = true }
         }
 
         currentSeg.append(contentsOf: pkt)
+    }
+
+    private func looksLikeVideoKeyframeLocked(_ pkt: Data.SubSequence, payloadOffset: Int) -> Bool {
+        let base = pkt.startIndex
+        let end = min(188, payloadOffset + 48)
+        var i = payloadOffset
+        while i + 4 <= end {
+            let b0 = pkt[pkt.index(base, offsetBy: i)]
+            let b1 = pkt[pkt.index(base, offsetBy: i + 1)]
+            let b2 = pkt[pkt.index(base, offsetBy: i + 2)]
+            if b0 == 0x00 && b1 == 0x00 && b2 == 0x01 {
+                let nal = pkt[pkt.index(base, offsetBy: i + 3)]
+                let h264Type = nal & 0x1F
+                let hevcType = (nal >> 1) & 0x3F
+                // H.264 IDR (5) / SPS (7), or HEVC CRA (21) / IDR (19, 20) / VPS (32)
+                if h264Type == 5 || h264Type == 7 || hevcType == 19 || hevcType == 20 || hevcType == 21 || hevcType == 32 {
+                    return true
+                }
+            }
+            i += 1
+        }
+        return false
     }
 
     private func emitCurrentSegmentLocked() {
@@ -446,7 +481,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         super.init()
 
         let strictCfg = URLSessionConfiguration.ephemeral
-        strictCfg.timeoutIntervalForRequest = 20
+        strictCfg.timeoutIntervalForRequest = 30
         strictCfg.timeoutIntervalForResource = 86_400
         strictCfg.httpMaximumConnectionsPerHost = 12
         strictCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -454,7 +489,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         strictStreamSession = URLSession(configuration: strictCfg, delegate: self, delegateQueue: nil)
 
         let insecureCfg = URLSessionConfiguration.ephemeral
-        insecureCfg.timeoutIntervalForRequest = 20
+        insecureCfg.timeoutIntervalForRequest = 30
         insecureCfg.timeoutIntervalForResource = 86_400
         insecureCfg.httpMaximumConnectionsPerHost = 12
         insecureCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -722,14 +757,16 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         lock.unlock()
 
         let headers = NetworkClient.buildStreamHeaders(settings: settings)
-        var req = URLRequest(url: targetUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var req = URLRequest(url: targetUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.httpMethod = method == "HEAD" ? "HEAD" : "GET"
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
+        if isM3u8Target {
+            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        }
         for (k, v) in headers {
             req.setValue(v, forHTTPHeaderField: k)
         }
         // Never forward byte Range headers for live or .m3u8 playlist fetches so AVPlayer never truncates
-        let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
         if !isM3u8Target && !isLiveHint, let r = rangeHeader, !r.isEmpty {
             req.setValue(r, forHTTPHeaderField: "Range")
         }
@@ -966,7 +1003,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             let ct = (http?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
             let firstByte = data.first ?? 0
             let prefixText = String(decoding: data.prefix(16), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let looksLikeMpegTs = status < 400 && firstByte == 0x47 && (data.count <= 188 || data[data.index(data.startIndex, offsetBy: 188)] == 0x47)
+            let looksLikeMpegTs = status < 400 && ((firstByte == 0x47 && (data.count <= 188 || data[data.index(data.startIndex, offsetBy: 188)] == 0x47)) || ct.contains("mp2t") || ct.contains("mpeg-ts"))
             let looksLikeHls = prefixText.hasPrefix("#EXTM3U")
             let hintHls = (ct.contains("mpegurl") || st.finalUrl.path.lowercased().hasSuffix(".m3u8")) && !looksLikeMpegTs
 
@@ -985,7 +1022,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 let replyConn = st.connection
                 responseQueue.async { [weak self] in
                     guard let self = self else { return }
-                    let res = segStream.waitForInitialPlaylist(timeoutSec: 7.0)
+                    let res = segStream.waitForInitialPlaylist(timeoutSec: 12.0)
                     st.sentHeaders = true
                     if let playlist = res.playlist {
                         let body = Data(playlist.utf8)

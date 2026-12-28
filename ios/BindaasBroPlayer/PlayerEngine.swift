@@ -77,6 +77,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
     private var triedAutoFallback = false
     private var triedLiveReconnect = false
+    private var triedDirectBypass = false
     private var primaryAttemptError: String = ""
     nonisolated(unsafe) private var proxySessionId: String = ""
     nonisolated(unsafe) private var timeObserver: Any?
@@ -125,7 +126,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         settings: AppSettings,
         forceReload: Bool = false,
         isAutoFallbackAttempt: Bool = false,
-        isReconnectAttempt: Bool = false
+        isReconnectAttempt: Bool = false,
+        bypassProxy: Bool = false
     ) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
@@ -146,8 +148,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         self.currentUrl = trimmed
         self.fallbackUrl = fallback
         self.triedAutoFallback = isAutoFallbackAttempt
-        if !isAutoFallbackAttempt && !isReconnectAttempt {
+        if !isAutoFallbackAttempt && !isReconnectAttempt && !bypassProxy {
             self.primaryAttemptError = ""
+            self.triedDirectBypass = false
         }
         if !isReconnectAttempt {
             self.triedLiveReconnect = false
@@ -168,9 +171,12 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         let asset: AVURLAsset
         if url.isFileURL {
             asset = AVURLAsset(url: url)
+        } else if bypassProxy {
+            let headers = NetworkClient.buildStreamHeaders(settings: settings)
+            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         } else {
             // Route HTTP/HTTPS through LocalStreamProxy so AVPlayer sends Android's exact headers,
-            // keeps them across 302 redirects, honors allowInsecureTls, and sniffs #EXTM3U vs raw .ts
+            // keeps them across 302 redirects, honors allowInsecureTls, and segments raw MPEG-TS to HLS
             let effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId, isLive: isLive)
             if effectiveUrl == url {
                 let headers = NetworkClient.buildStreamHeaders(settings: settings)
@@ -183,7 +189,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         let item = AVPlayerItem(asset: asset)
         item.preferredPeakBitRate = selectedQualityBitRate
         if isLive {
-            item.preferredForwardBufferDuration = 3.5
+            item.preferredForwardBufferDuration = 5.0
         }
 
         player.automaticallyWaitsToMinimizeStalling = true
@@ -400,6 +406,15 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                         self.primaryAttemptError = "\(ext): \(detailed)"
                         let nextUrl = self.fallbackUrl
                         self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
+                        return
+                    }
+                    // If proxied VOD/MP4 or HLS failed/timed out, retry once directly bypassing LocalStreamProxy
+                    if !self.triedDirectBypass && !self.currentUrl.isEmpty && !self.currentUrl.hasPrefix("file://") && OrderHelpers.isLikelyNativeAvPlayerFormat(self.currentUrl) {
+                        self.triedDirectBypass = true
+                        if self.primaryAttemptError.isEmpty {
+                            self.primaryAttemptError = "\(ext) (proxy): \(detailed)"
+                        }
+                        self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: self.isLive, startPositionMs: self.isLive ? 0 : self.positionMs, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, bypassProxy: true)
                         return
                     }
                     self.isBuffering = false
