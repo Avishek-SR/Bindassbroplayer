@@ -8,6 +8,8 @@ struct LiveView: View {
     @State private var aspectMode: VideoAspectMode = .fit
     @State private var isReordering = false
     @State private var nowEpochSec: Int64 = IstTimeHelper.nowEpochSec()
+    @State private var previewLoadTask: Task<Void, Never>?
+    @State private var lastScheduledChannelId: String = ""
 
     private var selectedCategory: String {
         controller.selectedCategoryBySection[.live] ?? AppConstants.categoryAll
@@ -195,12 +197,17 @@ struct LiveView: View {
         }
         .onAppear {
             aspectMode = VideoAspectMode(rawValue: controller.settings.aspectMode) ?? .fit
-            if let ch = activeChannel { loadPreview(ch, engine: engine) }
+            if let ch = activeChannel { loadPreview(ch, engine: engine, immediate: true) }
+        }
+        .onDisappear {
+            previewLoadTask?.cancel()
+            previewLoadTask = nil
         }
         .onChange(of: activeChannel?.id) { newId in
             guard let id = newId,
+                  id != lastScheduledChannelId,
                   let ch = controller.content.liveChannels.first(where: { $0.id == id }) else { return }
-            loadPreview(ch, engine: engine)
+            loadPreview(ch, engine: engine, immediate: false)
         }
         .task {
             while !Task.isCancelled {
@@ -524,7 +531,7 @@ struct LiveView: View {
                     let nextIdx = ((qIdx + delta) % q.count + q.count) % q.count
                     let nextCh = q[nextIdx]
                     controller.loadChannelEpg(nextCh)
-                    loadPreview(nextCh, engine: engine)
+                    loadPreview(nextCh, engine: engine, immediate: true)
                 },
                 onExitFullscreen: { controller.isLiveFullscreen = false }
             )
@@ -623,7 +630,8 @@ struct LiveView: View {
         }
     }
 
-    private func loadPreview(_ ch: LiveChannel, engine: AvPlayerEngine) {
+    private func loadPreview(_ ch: LiveChannel, engine: AvPlayerEngine, immediate: Bool = false) {
+        lastScheduledChannelId = ch.id
         let preferredUrl: String
         let fallbackUrl: String
         if controller.settings.xtreamLiveFormat == "m3u8" && ch.streamUrl.lowercased().hasSuffix(".ts") {
@@ -636,14 +644,30 @@ struct LiveView: View {
             preferredUrl = ch.streamUrl
             fallbackUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
         }
-        let alreadySame = (engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)) && engine.hasActiveItem
-        if alreadySame && engine.errorText.isEmpty {
-            engine.play()
-        } else {
-            engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: controller.settings)
-        }
         if controller.selectedLiveChannelId != ch.id {
             controller.loadChannelEpg(ch)
+        }
+
+        let alreadySame = (engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)) && engine.hasActiveItem
+        if alreadySame && engine.errorText.isEmpty {
+            previewLoadTask?.cancel()
+            engine.play()
+            return
+        }
+
+        previewLoadTask?.cancel()
+        if immediate {
+            engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: controller.settings)
+        } else {
+            // Debounce category/channel taps (matches Android LiveScreen.kt 200ms delay) so rapid zapping
+            // never floods single-connection IPTV panels or locks up playback.
+            engine.prepareForChannelSwitch()
+            let settingsSnapshot = controller.settings
+            previewLoadTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
+                engine.load(urlString: preferredUrl, fallback: fallbackUrl, isLive: true, settings: settingsSnapshot)
+            }
         }
     }
 }

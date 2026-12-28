@@ -265,10 +265,11 @@ final class TsToHlsStream {
             }
         }
 
-        // Wait until both PAT & PMT have been captured (and ideally a video keyframe) so Segment 0 decodes immediately
+        // Wait until both PAT & PMT have been captured AND a video IDR keyframe arrives so Segment 0
+        // never begins with audio + broken inter-frames (fixes "sound plays, video black" on HD streams).
         if patPacket == nil || pmtPacket == nil {
             preSyncDropped += 1
-            if preSyncDropped < 500 {
+            if preSyncDropped < 2000 {
                 return
             }
         }
@@ -277,7 +278,7 @@ final class TsToHlsStream {
                 startedOnKeyframe = true
             } else {
                 preSyncDropped += 1
-                if preSyncDropped < 1500 {
+                if preSyncDropped < 25_000 {
                     return
                 }
                 startedOnKeyframe = true

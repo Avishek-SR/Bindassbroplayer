@@ -88,6 +88,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     nonisolated(unsafe) private var endObserver: NSObjectProtocol?
     nonisolated(unsafe) private var failedObserver: NSObjectProtocol?
     private var pipController: AVPictureInPictureController?
+    private weak var attachedLayer: AVPlayerLayer?
     private var onProgressTick: ((Int64, Int64) -> Void)?
     private var tickCount = 0
     private var startupWatchdogTask: Task<Void, Never>?
@@ -217,9 +218,31 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
         player.automaticallyWaitsToMinimizeStalling = true
         observeItemStatus(item, startPositionMs: startPositionMs, settings: settings)
+        // Reset the prior AVPlayerItem cleanly before attaching the next stream so video decoding never wedges
+        player.pause()
+        player.replaceCurrentItem(with: nil)
         player.replaceCurrentItem(with: item)
+        if let layer = attachedLayer, layer.player !== player {
+            layer.player = player
+        }
         player.play()
         startStartupWatchdog(for: item, settings: settings)
+    }
+
+    func prepareForChannelSwitch() {
+        startupWatchdogTask?.cancel()
+        reconnectTask?.cancel()
+        retryResetTask?.cancel()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+            proxySessionId = ""
+        }
+        errorText = ""
+        isBuffering = true
+        isPlaying = false
+        syncScreenLock()
     }
 
     func togglePlayPause() {
@@ -320,6 +343,27 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     func setQualityBitRate(_ bitRate: Double) {
         selectedQualityBitRate = bitRate
         player.currentItem?.preferredPeakBitRate = bitRate
+    }
+
+    func attachSurfaceLayer(_ layer: AVPlayerLayer, aspectMode: VideoAspectMode) {
+        if let prev = attachedLayer, prev !== layer {
+            prev.player = nil
+        }
+        attachedLayer = layer
+        if layer.player !== player {
+            layer.player = player
+        }
+        if layer.videoGravity != aspectMode.gravity {
+            layer.videoGravity = aspectMode.gravity
+        }
+        attachPipLayer(layer)
+    }
+
+    func detachSurfaceLayer(_ layer: AVPlayerLayer) {
+        if attachedLayer === layer {
+            layer.player = nil
+            attachedLayer = nil
+        }
     }
 
     func attachPipLayer(_ layer: AVPlayerLayer) {
@@ -660,31 +704,32 @@ struct AvPlayerSurfaceView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PlayerContainerUIView {
         let view = PlayerContainerUIView()
-        view.playerLayer.player = engine.player
-        view.playerLayer.videoGravity = aspectMode.gravity
         view.backgroundColor = .black
-        DispatchQueue.main.async {
-            engine.attachPipLayer(view.playerLayer)
+        view.onDetach = { [weak engine] layer in
+            engine?.detachSurfaceLayer(layer)
         }
+        engine.attachSurfaceLayer(view.playerLayer, aspectMode: aspectMode)
         return view
     }
 
     func updateUIView(_ uiView: PlayerContainerUIView, context: Context) {
-        if uiView.playerLayer.player !== engine.player {
-            uiView.playerLayer.player = engine.player
-            DispatchQueue.main.async {
-                engine.attachPipLayer(uiView.playerLayer)
-            }
+        uiView.onDetach = { [weak engine] layer in
+            engine?.detachSurfaceLayer(layer)
         }
-        if uiView.playerLayer.videoGravity != aspectMode.gravity {
-            uiView.playerLayer.videoGravity = aspectMode.gravity
-        }
+        engine.attachSurfaceLayer(uiView.playerLayer, aspectMode: aspectMode)
+    }
+
+    static func dismantleUIView(_ uiView: PlayerContainerUIView, coordinator: ()) {
+        let detach = uiView.onDetach
+        uiView.onDetach = nil
+        detach?(uiView.playerLayer)
     }
 }
 
 final class PlayerContainerUIView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    var onDetach: ((AVPlayerLayer) -> Void)?
 }
 
 /// Native AirPlay route picker button styled in Obsidian & Gold.
