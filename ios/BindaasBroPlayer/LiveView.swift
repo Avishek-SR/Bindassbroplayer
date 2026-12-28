@@ -636,7 +636,7 @@ struct LiveView: View {
             preferredUrl = ch.streamUrl
             fallbackUrl = OrderHelpers.toggleLiveExtension(ch.streamUrl)
         }
-        let alreadySame = (engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)) && engine.player.currentItem != nil
+        let alreadySame = (engine.currentUrl == preferredUrl || (!fallbackUrl.isEmpty && engine.currentUrl == fallbackUrl)) && engine.hasActiveItem
         if alreadySame && engine.errorText.isEmpty {
             engine.play()
         } else {

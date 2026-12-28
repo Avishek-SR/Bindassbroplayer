@@ -99,6 +99,14 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         QualityOption(id: "360", label: "360p Low Bandwidth", subtitle: "Up to 900 kbps", maxBitRate: 900_000)
     ]
 
+    var hasActiveItem: Bool {
+        #if canImport(MobileVLCKit)
+        return activeVlcMedia != nil
+        #else
+        return player.currentItem != nil
+        #endif
+    }
+
     private var triedAutoFallback = false
     private var onProgressTick: ((Int64, Int64) -> Void)?
     private var startupWatchdogTask: Task<Void, Never>?
@@ -640,7 +648,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
     private func handleVlcTimeChange() {
         guard let activeMedia = activeVlcMedia, vlcPlayer.media === activeMedia else { return }
-        let curMs = vlcPlayer.time?.intValue ?? 0
+        let curMs = vlcPlayer.time.intValue
         if curMs > 0 && curMs != lastVlcTimeMs {
             lastVlcTimeMs = curMs
             if !isPlaying || isBuffering {
