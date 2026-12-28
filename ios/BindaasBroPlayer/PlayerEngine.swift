@@ -551,8 +551,17 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.startupWatchdogTask?.cancel()
                 if self.isLive {
+                    let proxyErr = LocalStreamProxy.shared.lastError(for: self.proxySessionId)
+                    // If server returned an HTML/empty response instead of a stream, try alternate format immediately
+                    if proxyErr != nil, !self.triedAutoFallback && !self.fallbackUrl.isEmpty && self.fallbackUrl != self.currentUrl {
+                        let ext = URL(string: self.currentUrl)?.pathExtension.uppercased() ?? "STREAM"
+                        self.primaryAttemptError = "\(ext): \(self.diagnosticMessage(for: item, base: "Ended"))"
+                        let nextUrl = self.fallbackUrl
+                        self.load(urlString: nextUrl, fallback: self.currentUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: true)
+                        return
+                    }
                     // Auto-reconnect cleanly up to 3 times if the IPTV edge rotates the live HLS session
-                    if !self.userPaused && self.liveAutoRetries < 3 && LocalStreamProxy.shared.lastError(for: self.proxySessionId) == nil {
+                    if !self.userPaused && self.liveAutoRetries < 3 && proxyErr == nil {
                         self.liveAutoRetries += 1
                         self.isBuffering = true
                         self.reconnectTask?.cancel()
@@ -565,7 +574,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     }
                     self.isPlaying = false
                     self.isBuffering = false
-                    self.errorText = self.diagnosticMessage(for: item, base: "Stream ended by server")
+                    let ext = URL(string: self.currentUrl)?.pathExtension.uppercased() ?? "STREAM"
+                    let thisLabel = "\(ext): \(self.diagnosticMessage(for: item, base: "Stream ended by server"))"
+                    self.errorText = self.primaryAttemptError.isEmpty ? thisLabel : "\(self.primaryAttemptError) | \(thisLabel)"
                     self.syncScreenLock()
                 } else {
                     self.isPlaying = false

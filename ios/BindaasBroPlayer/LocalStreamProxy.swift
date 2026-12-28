@@ -506,6 +506,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         strictCfg.timeoutIntervalForResource = 86_400
         strictCfg.httpMaximumConnectionsPerHost = 12
         strictCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        strictCfg.httpShouldSetCookies = false
+        strictCfg.httpCookieAcceptPolicy = .never
         strictCfg.urlCache = nil
         strictStreamSession = URLSession(configuration: strictCfg, delegate: self, delegateQueue: nil)
 
@@ -514,6 +516,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         insecureCfg.timeoutIntervalForResource = 86_400
         insecureCfg.httpMaximumConnectionsPerHost = 12
         insecureCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        insecureCfg.httpShouldSetCookies = false
+        insecureCfg.httpCookieAcceptPolicy = .never
         insecureCfg.urlCache = nil
         insecureStreamSession = URLSession(configuration: insecureCfg, delegate: self, delegateQueue: nil)
     }
@@ -827,9 +831,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         // Always send GET upstream (matching Android ExoPlayer): IPTV panels return HTTP 405 to HEAD requests
         req.httpMethod = "GET"
         let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
-        if isM3u8Target {
-            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        }
         for (k, v) in headers {
             req.setValue(v, forHTTPHeaderField: k)
         }
@@ -1048,7 +1049,6 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             return
         }
         var nextReq = request
-        nextReq.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         for (k, v) in st.requestHeaders {
             nextReq.setValue(v, forHTTPHeaderField: k)
         }
@@ -1159,7 +1159,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 return
             }
 
-            st.isHlsPlaylist = status < 400 && (looksLikeHls || hintHls)
+            st.isHlsPlaylist = status < 400 && (looksLikeHls || (hintHls && !ct.contains("text/html")))
 
             if st.isHlsPlaylist {
                 st.hlsBuffer.append(data)
@@ -1174,6 +1174,14 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 }
                 return
             } else {
+                if ct.contains("text/html") && !looksLikeHls && !looksLikeMpegTs {
+                    let snippet = String(decoding: data.prefix(120), as: UTF8.self)
+                        .replacingOccurrences(of: "\r", with: " ")
+                        .replacingOccurrences(of: "\n", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let msg = snippet.isEmpty ? "HTTP \(status) empty HTML response" : "HTTP \(status) HTML: \(String(snippet.prefix(80)))"
+                    recordError(msg, for: st.sessionId)
+                }
                 let rawCt = looksLikeMpegTs
                     ? "video/mp2t"
                     : (http?.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
@@ -1274,6 +1282,9 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
         if !st.sentHeaders, let http = st.upstreamResponse {
             let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+            if ct.lowercased().contains("text/html") || http.statusCode == 200 {
+                recordError("HTTP \(http.statusCode) empty body (\(ct))", for: st.sessionId)
+            }
             let hdr = buildHeaderBytes(status: http.statusCode, contentType: ct, contentLength: 0, contentRange: nil, acceptRanges: nil)
             st.connection.send(content: hdr, completion: .contentProcessed { _ in
                 st.connection.cancel()
