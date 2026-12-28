@@ -76,8 +76,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     }
 
     private var triedAutoFallback = false
-    private var triedLiveReconnect = false
+    private var liveAutoRetries = 0
     private var triedDirectBypass = false
+    private var retryResetTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
     private var primaryAttemptError: String = ""
     nonisolated(unsafe) private var proxySessionId: String = ""
     nonisolated(unsafe) private var timeObserver: Any?
@@ -164,6 +166,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
 
         startupWatchdogTask?.cancel()
+        reconnectTask?.cancel()
+        retryResetTask?.cancel()
         userPaused = false
         self.isLive = isLive
         self.currentUrl = trimmed
@@ -172,9 +176,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if !isAutoFallbackAttempt && !isReconnectAttempt && !bypassProxy {
             self.primaryAttemptError = ""
             self.triedDirectBypass = false
-        }
-        if !isReconnectAttempt {
-            self.triedLiveReconnect = false
+            self.liveAutoRetries = 0
         }
         self.errorText = ""
         self.isBuffering = true
@@ -224,6 +226,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if player.timeControlStatus == .playing || player.rate > 0 {
             userPaused = true
             startupWatchdogTask?.cancel()
+            reconnectTask?.cancel()
             player.pause()
         } else {
             userPaused = false
@@ -239,6 +242,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     func pause() {
         userPaused = true
         startupWatchdogTask?.cancel()
+        reconnectTask?.cancel()
         player.pause()
     }
 
@@ -266,6 +270,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
     func stopAndClear() {
         startupWatchdogTask?.cancel()
+        reconnectTask?.cancel()
+        retryResetTask?.cancel()
         userPaused = false
         statusObserver = nil
         if let endObs = endObserver {
@@ -378,6 +384,14 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     self.isPlaying = true
                     self.isBuffering = false
                     self.errorText = ""
+                    if self.isLive && self.liveAutoRetries > 0 {
+                        self.retryResetTask?.cancel()
+                        self.retryResetTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 6_000_000_000)
+                            guard !Task.isCancelled, let self = self, self.isPlaying else { return }
+                            self.liveAutoRetries = 0
+                        }
+                    }
                 case .waitingToPlayAtSpecifiedRate:
                     self.isPlaying = false
                     self.isBuffering = self.errorText.isEmpty && !self.currentUrl.isEmpty
@@ -465,8 +479,22 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self, self.player.currentItem === item else { return }
                 self.startupWatchdogTask?.cancel()
+                // Silently recover from transient mid-stream live HLS errors (e.g. CoreMedia -12312 playlist rotation)
+                if self.isLive && !self.userPaused && self.liveAutoRetries < 3 {
+                    self.liveAutoRetries += 1
+                    self.isBuffering = true
+                    self.reconnectTask?.cancel()
+                    self.reconnectTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        guard !Task.isCancelled, let self = self, !self.userPaused, !self.currentUrl.isEmpty else { return }
+                        self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, isReconnectAttempt: true)
+                    }
+                    return
+                }
+                self.isPlaying = false
                 self.isBuffering = false
                 self.errorText = self.diagnosticMessage(for: item, base: msg)
+                self.syncScreenLock()
             }
         }
 
@@ -479,17 +507,25 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                 guard let self = self else { return }
                 self.startupWatchdogTask?.cancel()
                 if self.isLive {
-                    // Single reconnect attempt in case the IPTV edge rotated the live HLS session
-                    if !self.triedLiveReconnect && !self.userPaused && LocalStreamProxy.shared.lastError(for: self.proxySessionId) == nil {
-                        self.triedLiveReconnect = true
-                        self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, isReconnectAttempt: true)
+                    // Auto-reconnect cleanly up to 3 times if the IPTV edge rotates the live HLS session
+                    if !self.userPaused && self.liveAutoRetries < 3 && LocalStreamProxy.shared.lastError(for: self.proxySessionId) == nil {
+                        self.liveAutoRetries += 1
+                        self.isBuffering = true
+                        self.reconnectTask?.cancel()
+                        self.reconnectTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: 400_000_000)
+                            guard !Task.isCancelled, let self = self, !self.userPaused, !self.currentUrl.isEmpty else { return }
+                            self.load(urlString: self.currentUrl, fallback: self.fallbackUrl, isLive: true, settings: settings, forceReload: true, isAutoFallbackAttempt: self.triedAutoFallback, isReconnectAttempt: true)
+                        }
                         return
                     }
                     self.isPlaying = false
                     self.isBuffering = false
                     self.errorText = self.diagnosticMessage(for: item, base: "Stream ended by server")
+                    self.syncScreenLock()
                 } else {
                     self.isPlaying = false
+                    self.syncScreenLock()
                 }
             }
         }

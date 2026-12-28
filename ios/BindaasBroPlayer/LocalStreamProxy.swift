@@ -448,6 +448,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var activeStates: [Int: ProxyTaskState] = [:]
     private var activeTaskIdsBySession: [String: Set<Int>] = [:]
     private var tsStreamsBySession: [String: TsToHlsStream] = [:]
+    private var hlsSeqUrlsBySession: [String: [Int: URL]] = [:]
     private var sessionSettings: [String: AppSettings] = [:]
     private var lastErrors: [String: String] = [:]
     private var lastDiags: [String: String] = [:]
@@ -640,6 +641,7 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             }
         }
         let tsStream = tsStreamsBySession.removeValue(forKey: sessionId)
+        hlsSeqUrlsBySession.removeValue(forKey: sessionId)
         lastErrors.removeValue(forKey: sessionId)
         lastDiags.removeValue(forKey: sessionId)
         sessionSettings.removeValue(forKey: sessionId)
@@ -780,10 +782,28 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             }
         }
 
-        guard let targetStr = comps.queryItems?.first(where: { $0.name == "url" })?.value,
-              let targetUrl = URL(string: targetStr) else {
-            sendSimpleError(conn: conn, status: 400, message: "Missing upstream URL")
-            return
+        let targetUrl: URL
+        if comps.path == "/hlsseg.ts" || comps.path == "/hlsseg.m4s" {
+            let seqStr = comps.queryItems?.first(where: { $0.name == "seq" })?.value ?? ""
+            guard let seq = Int(seqStr) else {
+                sendSimpleError(conn: conn, status: 400, message: "Missing seq")
+                return
+            }
+            lock.lock()
+            let mapped = hlsSeqUrlsBySession[sid]?[seq]
+            lock.unlock()
+            guard let resolved = mapped else {
+                sendSimpleError(conn: conn, status: 404, message: "HLS segment expired")
+                return
+            }
+            targetUrl = resolved
+        } else {
+            guard let targetStr = comps.queryItems?.first(where: { $0.name == "url" })?.value,
+                  let resolved = URL(string: targetStr) else {
+                sendSimpleError(conn: conn, status: 400, message: "Missing upstream URL")
+                return
+            }
+            targetUrl = resolved
         }
 
         var rangeHeader: String?
@@ -937,6 +957,23 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
 
         let lines = text.components(separatedBy: .newlines)
+        let isMaster = lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("#EXT-X-STREAM-INF") }
+        let isVodEnd = lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("#EXT-X-ENDLIST") }
+        let isLiveMediaPlaylist = !isMaster && !isVodEnd && lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("#EXTINF:") }
+
+        var mediaSeq = 0
+        if isLiveMediaPlaylist {
+            for line in lines {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if t.hasPrefix("#EXT-X-MEDIA-SEQUENCE:"),
+                   let val = Int(t.dropFirst("#EXT-X-MEDIA-SEQUENCE:".count).trimmingCharacters(in: .whitespaces)) {
+                    mediaSeq = val
+                    break
+                }
+            }
+        }
+
+        var nextSegOffset = 0
         let rewritten = lines.map { line -> String in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { return line }
@@ -948,6 +985,28 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
                 let originalUri = String(line[r])
                 let newUri = proxify(originalUri)
                 return line.replacingCharacters(in: r, with: newUri)
+            }
+            if isLiveMediaPlaylist,
+               let resolved = URL(string: trimmed, relativeTo: baseUrl)?.absoluteURL,
+               let scheme = resolved.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                let seq = mediaSeq + nextSegOffset
+                nextSegOffset += 1
+                lock.lock()
+                var seqMap = hlsSeqUrlsBySession[sessionId] ?? [:]
+                if seqMap[seq] == nil {
+                    seqMap[seq] = resolved
+                }
+                if seqMap.count > 60 {
+                    let keepKeys = seqMap.keys.sorted().suffix(40)
+                    seqMap = Dictionary(uniqueKeysWithValues: keepKeys.compactMap { k in seqMap[k].map { (k, $0) } })
+                }
+                hlsSeqUrlsBySession[sessionId] = seqMap
+                lock.unlock()
+                // Return a byte-for-byte stable URL per MEDIA-SEQUENCE so AVPlayer never throws CoreMediaErrorDomain -12312
+                // when IPTV load balancers rotate segment edge hosts or query tokens across playlist polls.
+                let ext = resolved.pathExtension.lowercased() == "m4s" ? "m4s" : "ts"
+                return "http://127.0.0.1:\(port)/hlsseg.\(ext)?sid=\(encodedSid)&seq=\(seq)"
             }
             return proxify(trimmed)
         }
