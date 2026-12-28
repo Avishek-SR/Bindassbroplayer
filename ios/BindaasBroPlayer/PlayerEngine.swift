@@ -62,6 +62,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
     private var lastVlcTimeMs: Int32 = -1
     private var currentSettingsSnapshot: AppSettings = AppSettings()
     private var vlcProgressTick = 0
+    nonisolated(unsafe) private var proxySessionId: String = ""
+    private var pendingPlayWhenDrawableReady = false
+    private var deferredPlayTask: Task<Void, Never>?
     #else
     nonisolated(unsafe) let player = AVPlayer()
     nonisolated(unsafe) private var timeObserver: Any?
@@ -128,6 +131,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
 
     deinit {
         #if canImport(MobileVLCKit)
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+        }
         vlcPlayer.delegate = nil
         vlcPlayer.drawable = nil
         vlcPlayer.stop()
@@ -176,6 +182,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         }
 
         startupWatchdogTask?.cancel()
+        deferredPlayTask?.cancel()
+        pendingPlayWhenDrawableReady = false
         userPaused = false
         defaultTracksApplied = false
         currentSettingsSnapshot = settings
@@ -193,11 +201,24 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         self.lastVlcTimeMs = -1
         self.vlcProgressTick = 0
 
+        // Cancel prior proxy upstream sockets immediately (protects single-connection IPTV accounts)
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+        }
+        proxySessionId = UUID().uuidString
+
         // Clear active media reference before stop() so stale callbacks from the prior channel are ignored
         activeVlcMedia = nil
         vlcPlayer.stop()
 
-        let media = VLCMedia(url: url)
+        let effectiveUrl: URL
+        if url.isFileURL {
+            effectiveUrl = url
+        } else {
+            effectiveUrl = LocalStreamProxy.shared.proxiedUrl(for: url, settings: settings, sessionId: proxySessionId)
+        }
+
+        let media = VLCMedia(url: effectiveUrl)
         if !url.isFileURL {
             let headers = NetworkClient.buildStreamHeaders(settings: settings)
             let ua = headers["User-Agent"] ?? "OTTPlayer/4.0.2 (Android 13; arm64-v8a; SM-G990B)"
@@ -205,13 +226,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             if let ref = headers["Referer"], !ref.isEmpty {
                 media.addOption(":http-referrer=\(ref)")
             }
-            media.addOption(":http-reconnect")
-            media.addOption(isLive ? ":network-caching=1000" : ":network-caching=1500")
-            if isLive {
-                media.addOption(":live-caching=1000")
-                media.addOption(":clock-jitter=0")
-                media.addOption(":clock-synchro=0")
-            }
+            // Do NOT pass :http-reconnect or :clock-jitter=0/:clock-synchro=0 on internet IPTV HTTP streams:
+            // :http-reconnect traps rejected live channels in an infinite silent buffering loop.
+            media.addOption(isLive ? ":network-caching=1500" : ":network-caching=2000")
+            media.addOption(isLive ? ":live-caching=1500" : ":file-caching=2000")
         } else {
             media.addOption(":file-caching=1500")
         }
@@ -225,8 +243,18 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         if let view = attachedDrawableView {
             vlcPlayer.drawable = view
             applyVlcAspectMode(currentAspectMode, containerSize: currentContainerSize)
+            vlcPlayer.play()
+        } else {
+            // Wait briefly for UIViewRepresentable drawable attachment so VideoToolbox initializes cleanly
+            pendingPlayWhenDrawableReady = true
+            let tracked = media
+            deferredPlayTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, let self = self, self.activeVlcMedia === tracked, self.pendingPlayWhenDrawableReady, !self.userPaused else { return }
+                self.pendingPlayWhenDrawableReady = false
+                self.vlcPlayer.play()
+            }
         }
-        vlcPlayer.play()
         startStartupWatchdog(settings: settings)
         #else
         if !forceReload && currentUrl == trimmed && player.currentItem != nil && player.error == nil && errorText.isEmpty {
@@ -352,6 +380,12 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startupWatchdogTask?.cancel()
         userPaused = false
         #if canImport(MobileVLCKit)
+        deferredPlayTask?.cancel()
+        pendingPlayWhenDrawableReady = false
+        if !proxySessionId.isEmpty {
+            LocalStreamProxy.shared.cancelSession(proxySessionId)
+            proxySessionId = ""
+        }
         activeVlcMedia = nil
         vlcPlayer.stop()
         vlcPlayer.media = nil
@@ -492,6 +526,11 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             vlcPlayer.drawable = view
         }
         applyVlcAspectMode(aspectMode, containerSize: currentContainerSize)
+        if pendingPlayWhenDrawableReady && activeVlcMedia != nil && !userPaused {
+            pendingPlayWhenDrawableReady = false
+            deferredPlayTask?.cancel()
+            vlcPlayer.play()
+        }
     }
 
     func updateVlcAspectMode(_ aspectMode: VideoAspectMode, size: CGSize) {
@@ -569,7 +608,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         startupWatchdogTask?.cancel()
         let trackedMedia = activeVlcMedia
         startupWatchdogTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard !Task.isCancelled,
                   let self = self,
                   self.activeVlcMedia === trackedMedia,
@@ -584,7 +623,8 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
 
             self.isBuffering = false
-            self.errorText = "Stream timed out waiting for data. Try Retry or .ts/.m3u8."
+            let detail = LocalStreamProxy.shared.lastError(for: self.proxySessionId)
+            self.errorText = detail.map { "Stream timed out: \($0)" } ?? "Stream timed out waiting for data. Try Retry or .ts/.m3u8."
         }
     }
 
@@ -613,6 +653,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             isBuffering = false
         case .error:
             startupWatchdogTask?.cancel()
+            let proxyErr = LocalStreamProxy.shared.lastError(for: proxySessionId)
             if !triedAutoFallback && !fallbackUrl.isEmpty && fallbackUrl != currentUrl {
                 let nextUrl = fallbackUrl
                 load(urlString: nextUrl, fallback: currentUrl, isLive: isLive, startPositionMs: isLive ? 0 : positionMs, settings: currentSettingsSnapshot, forceReload: true, isAutoFallbackAttempt: true)
@@ -620,9 +661,10 @@ final class AvPlayerEngine: NSObject, ObservableObject {
             }
             isPlaying = false
             isBuffering = false
-            errorText = "Stream unreachable"
+            errorText = proxyErr.map { "Stream unreachable: \($0)" } ?? "Stream unreachable"
         case .ended:
             startupWatchdogTask?.cancel()
+            let proxyErr = LocalStreamProxy.shared.lastError(for: proxySessionId)
             isPlaying = false
             isBuffering = false
             if isLive {
@@ -631,7 +673,9 @@ final class AvPlayerEngine: NSObject, ObservableObject {
                     load(urlString: nextUrl, fallback: currentUrl, isLive: isLive, startPositionMs: 0, settings: currentSettingsSnapshot, forceReload: true, isAutoFallbackAttempt: true)
                     return
                 }
-                errorText = "Stream ended by server"
+                errorText = proxyErr.map { "Stream ended: \($0)" } ?? "Stream ended by server"
+            } else if let proxyErr = proxyErr {
+                errorText = "Stream interrupted: \(proxyErr)"
             }
         case .stopped:
             if userPaused || currentUrl.isEmpty {
@@ -933,9 +977,7 @@ struct AvPlayerSurfaceView: UIViewRepresentable {
         view.onDetach = { [weak engine] v in
             engine?.detachVlcDrawable(v)
         }
-        DispatchQueue.main.async {
-            engine.attachVlcDrawable(view, aspectMode: aspectMode, size: view.bounds.size)
-        }
+        engine.attachVlcDrawable(view, aspectMode: aspectMode, size: view.bounds.size)
         return view
     }
 
