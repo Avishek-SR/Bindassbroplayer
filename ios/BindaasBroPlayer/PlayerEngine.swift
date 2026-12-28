@@ -189,7 +189,7 @@ final class AvPlayerEngine: NSObject, ObservableObject {
         let item = AVPlayerItem(asset: asset)
         item.preferredPeakBitRate = selectedQualityBitRate
         if isLive {
-            item.preferredForwardBufferDuration = 5.0
+            item.preferredForwardBufferDuration = 2.5
         }
 
         player.automaticallyWaitsToMinimizeStalling = true

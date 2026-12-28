@@ -28,6 +28,7 @@ final class TsToHlsStream {
     private var hasSeenKeyframeInSeg = false
 
     private var preSyncDropped = 0
+    private var startedOnKeyframe = false
     private var nextSeq = 0
     private var segments: [Segment] = []
     private var ended = false
@@ -258,11 +259,22 @@ final class TsToHlsStream {
             }
         }
 
-        // Wait until both PAT & PMT have been captured so Segment 0 is always decodable by AVPlayer
+        // Wait until both PAT & PMT have been captured (and ideally a video keyframe) so Segment 0 decodes immediately
         if patPacket == nil || pmtPacket == nil {
             preSyncDropped += 1
             if preSyncDropped < 500 {
                 return
+            }
+        }
+        if !startedOnKeyframe && videoPid > 0 {
+            if isKeyframe {
+                startedOnKeyframe = true
+            } else {
+                preSyncDropped += 1
+                if preSyncDropped < 1500 {
+                    return
+                }
+                startedOnKeyframe = true
             }
         }
 
@@ -709,8 +721,17 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             return
         }
 
-        // Handle live playlist poll for an already-running TS->HLS upstream stream (keeps 1 connection!)
+        // Handle live playlist HEAD probe without opening a throwaway upstream socket (avoids HTTP 405 & 1-conn drops)
         let isLiveHint = comps.queryItems?.first(where: { $0.name == "live" })?.value == "1"
+        if isLiveHint && method == "HEAD" {
+            let hdr = buildHeaderBytes(status: 200, contentType: "application/vnd.apple.mpegurl", contentLength: nil, contentRange: nil, acceptRanges: "none", noCache: true)
+            conn.send(content: hdr, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
+            return
+        }
+
+        // Handle live playlist poll for an already-running TS->HLS upstream stream (keeps 1 connection!)
         if isLiveHint && comps.path == "/stream.m3u8" {
             lock.lock()
             let existing = tsStreamsBySession[sid]
@@ -758,7 +779,8 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
 
         let headers = NetworkClient.buildStreamHeaders(settings: settings)
         var req = URLRequest(url: targetUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        req.httpMethod = method == "HEAD" ? "HEAD" : "GET"
+        // Always send GET upstream (matching Android ExoPlayer): IPTV panels return HTTP 405 to HEAD requests
+        req.httpMethod = "GET"
         let isM3u8Target = targetUrl.pathExtension.lowercased() == "m3u8"
         if isM3u8Target {
             req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -974,13 +996,13 @@ final class LocalStreamProxy: NSObject, URLSessionDataDelegate, @unchecked Senda
             }
             if st.isHead {
                 let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
-                let len = http.expectedContentLength >= 0 ? http.expectedContentLength : nil
+                let len = http.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
                 let hdr = buildHeaderBytes(
                     status: http.statusCode,
                     contentType: ct,
                     contentLength: len,
                     contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                    acceptRanges: http.value(forHTTPHeaderField: "Accept-Ranges")
+                    acceptRanges: http.value(forHTTPHeaderField: "Accept-Ranges") ?? "bytes"
                 )
                 st.sentHeaders = true
                 st.decidedMode = true
